@@ -174,3 +174,20 @@ footer span { margin-inline: 4px; }
   .filters, .masthead { flex-wrap: wrap; }
   .hero img { display: none; }
 }
+
+/* Titles and summaries supplied by future projects can be much longer. */
+[data-auto] .info { overflow-wrap: anywhere; }
+[data-auto] .info p {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.filters { flex-wrap: wrap; }
+@media (max-width: 520px) {
+  .filters:has([data-filter="other"]:not([hidden])) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 3px;
+  }
+}

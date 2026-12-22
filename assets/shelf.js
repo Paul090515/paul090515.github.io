@@ -7,10 +7,11 @@ const clear = select('#clear');
 const share = select('#share');
 const manual = select('#manual');
 const normalize = s => s.normalize('NFKC').toLowerCase().replace(/[\s·_\-，。、]/g, '');
-const entries = [...document.querySelectorAll('[data-project]')].map(link => ({
+const indexCards = () => [...document.querySelectorAll('[data-project]')].map(link => ({
   link,
   terms: normalize([link.querySelector('.info').textContent, link.dataset.terms, link.dataset.project].join(' '))
 }));
+let entries = indexCards();
 let group = 'all';
 
 function refresh() {
@@ -86,3 +87,24 @@ select('.toolbar').hidden = false;
 share.hidden = false;
 refresh();
 window.addEventListener('pageshow', refresh);
+
+// Keep the static shelf usable even when the public API is offline or rate-limited.
+async function includeNewProjects() {
+  const { repositories, additions } = await import('./catalog.mjs');
+  const repos = await repositories();
+  const cards = await additions(repos, entries.map(item => item.link.dataset.project));
+  if (!cards.length) return;
+  select('.grid').insertAdjacentHTML('afterbegin', cards.join('\n'));
+  entries = indexCards();
+  select('#total').textContent = entries.length;
+  for (const filter of filters) {
+    const key = filter.dataset.filter;
+    const n = key === 'all' ? entries.length : entries.filter(item => item.link.dataset.group === key).length;
+    filter.querySelector('small').textContent = n;
+    if (key === 'other') filter.hidden = n === 0;
+  }
+  refresh();
+}
+if (location.protocol === 'https:') {
+  includeNewProjects().catch(() => console.warn('使用已发布的书架目录。'));
+}

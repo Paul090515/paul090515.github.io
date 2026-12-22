@@ -1,0 +1,56 @@
+name: 更新在线书架
+
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/shelf.yml'
+      - '.github/*.mjs'
+      - 'assets/catalog.mjs'
+      - 'index.html'
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: shelf-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'Paul090515/paul090515.github.io'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+      - name: 检查收录规则
+        run: node --test .github/catalog.test.mjs
+      - name: 核实公开阅读页并更新目录
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/sync.mjs
+      - name: 发布有变化的书架
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          if ! git diff --quiet -- index.html; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -- index.html
+            git commit -m "同步公开的 GitHub Pages 阅读项目"
+            git push origin HEAD:main
+          elif [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            exit 0
+          else
+            latest=$(gh api "repos/$GITHUB_REPOSITORY/pages/builds/latest" --jq '.commit + ":" + .status')
+            if [ "$latest" = "$(git rev-parse HEAD):built" ]; then exit 0; fi
+          fi
+          # A GITHUB_TOKEN push alone does not start a Pages build.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent

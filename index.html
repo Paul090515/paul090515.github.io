@@ -3,20 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Paul 的 AI 书架 · 10 本实战指南与 2 个实用工具</title>
+  <title>Paul 的 AI 书架 · 实战指南与实用工具</title>
   <meta name="description" content="在线阅读 ChatGPT 与 Codex、Claude Code、千问办公、Gemini 等中文实战指南，按任务查找案例和工具。">
   <meta name="theme-color" content="#f8f8f4">
   <link rel="canonical" href="https://paul090515.github.io/">
   <meta property="og:title" content="Paul 的 AI 书架">
-  <meta property="og:description" content="10 本实战指南，2 个实用工具。打开就能读，无需下载。">
+  <meta property="og:description" content="AI 实战指南与实用工具，打开就能读，无需下载。">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://paul090515.github.io/">
   <meta property="og:image" content="https://paul090515.github.io/assets/share.png">
   <meta property="og:image:alt" content="Paul 的 AI 书架，一只黑猫趴在三本彩色书上。">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="assets/shelf.css">
-  <script defer src="assets/shelf.js"></script>
+  <link rel="stylesheet" href="assets/shelf.css?v=2">
+  <script defer src="assets/shelf.js?v=2"></script>
 </head>
 <body>
   <header class="masthead wrap" id="top">
@@ -33,7 +33,7 @@
     <div class="hero">
       <div>
         <h1><span>AI</span> 实用手册</h1>
-        <p>10 本指南，2 个实用工具。<span>点开就能读，无需下载。</span></p>
+        <p>共 <b id="total">12</b> 个项目。<span>点开就能读，无需下载。</span></p>
       </div>
       <img src="assets/reader.svg" width="410" height="200" alt="">
     </div>
@@ -45,6 +45,7 @@
           <button type="button" data-filter="office" aria-pressed="false">办公协作<small>3</small></button>
           <button type="button" data-filter="dev" aria-pressed="false">编程开发<small>3</small></button>
           <button type="button" data-filter="tools" aria-pressed="false">实用工具<small>2</small></button>
+          <button type="button" data-filter="other" aria-pressed="false" hidden>其他<small>0</small></button>
         </div>
         <div class="search" role="search">
           <svg class="line" aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></svg>
@@ -55,6 +56,8 @@
       </div>
       <div class="sr" id="count" role="status"></div>
       <div class="grid">
+        <!-- auto:start -->
+        <!-- auto:end -->
         <a class="item" data-project="chatgpt-blackbook" data-group="talk" data-terms="OpenAI 使用说明 提示词 AI 合集 对话与研究" href="https://paul090515.github.io/chatgpt-blackbook/">
           <span class="cover ivory" aria-hidden="true">
             <span>01</span>
