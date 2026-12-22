@@ -58,10 +58,12 @@ kbd { margin-right: 13px; border: 1px solid #d9dadf; min-width: 20px; text-align
   box-shadow: 0 2px 3px #1f233006;
 }
 .arrow { position: absolute; right: 18px; top: 22px; color: #818998; width: 17px; height: 17px; }
-.info { min-width: 0; flex: 1; }
+.info { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 h2 { font-size: clamp(17px, 1.39vw, 20px); font-weight: 690; line-height: 1.4; letter-spacing: -.4px; }
-.info h2 { padding-right: 18px; margin-bottom: 8px; text-wrap: balance; }
+.info h2 { padding-right: 15px; margin-bottom: 8px; text-wrap: pretty; font-size: clamp(16px, 1.28vw, 18px); }
+.info h2 span { display: block; margin-top: 3px; font-size: 14px; line-height: 1.5; font-weight: 540; letter-spacing: 0; color: var(--accent); }
 .info p, #empty p { font-size: 14px; line-height: 1.7; color: var(--muted); text-wrap: pretty; }
+.info p:empty { display: none; }
 .cover {
   display: flex; align-items: center; justify-content: center; position: relative;
   width: clamp(60px, 5.2vw, 75px); aspect-ratio: .715; flex: none;
@@ -175,14 +177,6 @@ footer span { margin-inline: 4px; }
   .hero img { display: none; }
 }
 
-/* Titles and summaries supplied by future projects can be much longer. */
-[data-auto] .info { overflow-wrap: anywhere; }
-[data-auto] .info p {
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
 .filters { flex-wrap: wrap; }
 @media (max-width: 520px) {
   .filters:has([data-filter="other"]:not([hidden])) {

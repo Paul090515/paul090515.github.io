@@ -49,7 +49,7 @@ export async function repositories(token = '') {
 }
 
 const clean = text => text.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim();
-const escape = text => text.replace(/[&<>"'{}]/g, ch => '&#' + ch.charCodeAt(0) + ';');
+export const escape = text => text.replace(/[&<>"'{}]/g, ch => '&#' + ch.charCodeAt(0) + ';');
 const entities = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
 function decode(text) {
   return text.replace(/&(amp|lt|gt|quot|apos|nbsp|#\d+|#x[\da-f]+);/gi, (s, key) => {
@@ -60,8 +60,8 @@ function decode(text) {
 }
 
 async function pageTitle(url) {
-  const res = await fetch(url, options());
-  if (res.status !== 200 || !/^text\/html\b/i.test(res.headers.get('content-type') || '')
+  const res = await fetch(url, { ...options(), headers: { Range: 'bytes=0-16383' } });
+  if (![200, 206].includes(res.status) || !/^text\/html\b/i.test(res.headers.get('content-type') || '')
       || /attachment/i.test(res.headers.get('content-disposition') || '')) return null;
 
   // Only the head of the page is needed, even for a large single-file book.
@@ -69,7 +69,7 @@ async function pageTitle(url) {
   const decoder = new TextDecoder();
   let html = '';
   try {
-    while (html.length < 65536 && !/<\/head>|<body\b/i.test(html)) {
+    while (html.length < 65536 && !/<\/title\s*>|<\/head>|<body\b/i.test(html)) {
       const { value, done } = await reader.read();
       if (done) break;
       html += decoder.decode(value, { stream: true });
@@ -78,15 +78,13 @@ async function pageTitle(url) {
     await reader.cancel();
   }
   if (!html.trim()) return null;
-  const title = html.match(/<title\b[^>]*>([\s\S]*?)<\/title\s*>/i)?.[1] || '';
+  const title = html.split(/<body\b/i, 1)[0].match(/<title\b[^>]*>([\s\S]*?)<\/title\s*>/i)?.[1] || '';
   return clean(decode(title));
 }
 
-function card(repo, url, title) {
+function card(repo, url, title, intro) {
   const key = groupFor(repo, title);
   const [label, color] = groups[key];
-  const summary = clean(repo.description || '');
-  const intro = summary && summary !== title ? summary : '打开《' + title + '》，在线阅读完整内容。';
   return `        <a class="item" data-auto data-project="${repo.name}" data-group="${key}" data-terms="${label}" href="${url}">
           <span class="cover ${color}" aria-hidden="true">
             <svg class="line" viewBox="0 0 42 42"><path d="M21 12Q13 6 4 8v24q9-2 17 4 8-6 17-4V8q-9-2-17 4v24"/></svg>
@@ -99,21 +97,41 @@ function card(repo, url, title) {
         </a>`;
 }
 
-// Only request Pages for unlisted projects, and never forward the API token.
-export async function additions(repos, known) {
-  const cards = [];
+// Keep presentation (cover, links, groups) separate from the two live fields.
+// The API token never goes to a Pages URL. Limit concurrent requests on mobile.
+export async function syncProjects(repos, known) {
   const names = new Set([...known].map(name => name.toLowerCase()));
+  const unique = new Map();
   for (const repo of repos) {
-    if (!eligible(repo) || names.has(repo.name.toLowerCase())) continue;
-    const url = 'https://' + host + '/' + repo.name + '/';
-    try {
-      const title = await pageTitle(url);
-      if (title === null) continue;
-      cards.push(card(repo, url, title || repo.name));
-      names.add(repo.name.toLowerCase());
-    } catch {
-      console.warn('Pages unavailable, will retry: ' + repo.name);
+    if (eligible(repo)) unique.set(repo.name.toLowerCase(), repo);
+  }
+  const projects = [...unique.values()];
+  const changes = new Map();
+  const cards = [];
+  let next = 0;
+  async function worker() {
+    while (next < projects.length) {
+      const index = next++;
+      const repo = projects[index];
+      const name = repo.name.toLowerCase();
+      const url = 'https://' + host + '/' + repo.name + '/';
+      let title = null;
+      try {
+        title = await pageTitle(url);
+      } catch {
+        console.warn('Pages unavailable, will retry: ' + repo.name);
+      }
+      // GitHub uses null for an explicitly cleared description. A missing field
+      // is not a request to erase the previous text.
+      const description = repo.description === null ? '' :
+        typeof repo.description === 'string' ? clean(repo.description) : undefined;
+      if (names.has(name)) {
+        changes.set(name, { title, description });
+      } else if (title !== null) {
+        cards[index] = card(repo, url, title || repo.name, description || '');
+      }
     }
   }
-  return cards;
+  await Promise.all(Array.from({length: Math.min(4, projects.length)}, worker));
+  return { fresh: cards.filter(Boolean), changes };
 }

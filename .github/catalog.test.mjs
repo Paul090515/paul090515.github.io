@@ -33,14 +33,14 @@ test('Only anonymous published owner projects are eligible, including page two o
   assert.deepEqual(data.map(x => x.name.toLowerCase()).sort(), ['guide','second']);
 });
 
-test('A new project is searchable, escaped and stable across syncs; manual cards never change', async t => {
-  const list = [repo('chatgpt-blackbook'), repo('new-guide', {description:'测评 <img src=x> {{example}}'})];
+test('A new project is searchable, escaped and stable across syncs; existing designs survive', async t => {
+  const list = [repo('new-guide', {description:'测评 <img src=x> {{example}}'})];
   let requests = 0;
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     requests++;
     assert.equal(url, 'https://paul090515.github.io/new-guide/');
     assert.equal(options.credentials, 'omit');
-    assert.equal(options.headers, undefined);
+    assert.equal(options.headers.Authorization, undefined);
     return page('网页开发 &amp; 实践');
   });
   const first = await update(original, list);
@@ -51,7 +51,7 @@ test('A new project is searchable, escaped and stable across syncs; manual cards
   assert.doesNotMatch(first, /<img src=x>|\{\{example\}\}/);
   assert.equal(first.split('<!-- auto:end -->')[1], original.split('<!-- auto:end -->')[1]);
   assert.equal(await update(first, list), first);
-  assert.equal(requests, 1);
+  assert.equal(requests, 2);
   const removed = await update(first, []);
   assert.equal(removed, await update(original, []));
 });
@@ -69,4 +69,50 @@ test('Broken links and attachments are skipped independently; failed API reads n
   assert.equal(count(result,/data-auto data-project=/g),1);
   assert.match(result,/data-project="ready" data-group="other"/);
   assert.match(result,/data-filter="other" aria-pressed="false">其他<small>1/);
+});
+
+test('Both original and generated cards follow title and description independently, without changing their design', async t => {
+  const originalRepo = repo('kimi-blackbook', { description:'旧简介' });
+  const newRepo = repo('test-notes', { description:'首次介绍', topics:['shelf-tools'] });
+  let version = 1;
+  t.mock.method(globalThis, 'fetch', async url => {
+    const manual = url.endsWith('/kimi-blackbook/');
+    if (version === 3) return new Response('not ready', {status:404});
+    if (version === 4) return page('');
+    if (version === 5) throw new Error('temporary outage');
+    const title = (manual ? '片单' : '笔记') + version + ' &amp; 时间';
+    return new Response('<title>' + title + '</title>', {status:206, headers:{'content-type':'text/html'}});
+  });
+  const list = [originalRepo, newRepo];
+  const first = await update(original, list);
+  assert.ok(first.includes('<h2>片单1 &#38; 时间</h2>'));
+  assert.ok(first.includes('<p>旧简介</p>'));
+  assert.ok(first.includes('<h2>笔记1 &#38; 时间</h2>'));
+  assert.ok(first.includes('<p>首次介绍</p>'));
+  const structure = source => source.replace(/<h2>.*?<\/h2>|<p>.*?<\/p>/g, '');
+  assert.equal(structure(first.split('<!-- auto:end -->')[1]), structure(original.split('<!-- auto:end -->')[1]));
+
+  version = 2;
+  originalRepo.description = '新版 $& <img onerror=x>';
+  newRepo.description = '新的笔记 $1';
+  const second = await update(first, list);
+  assert.ok(second.includes('<h2>片单2 &#38; 时间</h2>'));
+  assert.ok(second.includes('<p>新版 $&#38; &#60;img onerror=x&#62;</p>'));
+  assert.ok(second.includes('<h2>笔记2 &#38; 时间</h2>'));
+  assert.ok(second.includes('<p>新的笔记 $1</p>'));
+  assert.equal(structure(first), structure(second));
+  assert.equal(await update(second, list), second);
+
+  version = 3;
+  originalRepo.description = '仅简介发生变化';
+  delete newRepo.description;
+  const partial = await update(second, list);
+  assert.ok(partial.includes('<p>仅简介发生变化</p>'));
+  assert.ok(partial.includes('<h2>片单2 &#38; 时间</h2>'));
+  assert.ok(partial.includes('<p>新的笔记 $1</p>'));
+  version = 4;
+  assert.equal(await update(partial, list), partial);
+  version = 5;
+  newRepo.description = null;
+  assert.equal(await update(partial, list), partial.replace('<p>新的笔记 $1</p>', '<p></p>'));
 });

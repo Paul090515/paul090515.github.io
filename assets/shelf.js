@@ -7,10 +7,31 @@ const clear = select('#clear');
 const share = select('#share');
 const manual = select('#manual');
 const normalize = s => s.normalize('NFKC').toLowerCase().replace(/[\s·_\-，。、]/g, '');
-const indexCards = () => [...document.querySelectorAll('[data-project]')].map(link => ({
-  link,
-  terms: normalize([link.querySelector('.info').textContent, link.dataset.terms, link.dataset.project].join(' '))
-}));
+// Preserve the full source strings for search while avoiding a repeated book name.
+const indexCards = () => [...document.querySelectorAll('[data-project]')].map(link => {
+  const heading = link.querySelector('.info h2');
+  const intro = link.querySelector('.info p');
+  const title = heading.textContent;
+  const summary = intro.textContent;
+  const [name, ...rest] = title.split(' · ');
+  if (rest.length) {
+    const subtitle = document.createElement('span');
+    subtitle.textContent = ' · ' + rest.join(' · ');
+    heading.replaceChildren(name, subtitle);
+  }
+  intro.hidden = summary === title;
+  const prefix = summary.split('｜')[0];
+  if (prefix && summary.length > prefix.length + 1 && summary.startsWith(prefix + '｜')
+      && prefix.replace(/\s/g, '') === name.replace(/\s/g, '')) {
+    const duplicate = document.createElement('span');
+    duplicate.hidden = true;
+    duplicate.textContent = prefix + '｜';
+    intro.replaceChildren(duplicate, summary.slice(prefix.length + 1));
+  } else if (intro.firstElementChild) {
+    intro.textContent = summary;
+  }
+  return { link, terms: normalize([title, summary, link.dataset.terms, link.dataset.project].join(' ')) };
+});
 let entries = indexCards();
 let group = 'all';
 
@@ -89,12 +110,27 @@ refresh();
 window.addEventListener('pageshow', refresh);
 
 // Keep the static shelf usable even when the public API is offline or rate-limited.
-async function includeNewProjects() {
-  const { repositories, additions } = await import('./catalog.mjs');
+async function syncShelf() {
+  const { repositories, syncProjects } = await import('./catalog.mjs?v=3');
   const repos = await repositories();
-  const cards = await additions(repos, entries.map(item => item.link.dataset.project));
-  if (!cards.length) return;
-  select('.grid').insertAdjacentHTML('afterbegin', cards.join('\n'));
+  const { fresh, changes } = await syncProjects(repos, entries.map(item => item.link.dataset.project));
+  let changed = false;
+  for (const { link } of entries) {
+    const info = changes.get(link.dataset.project.toLowerCase());
+    if (!info) continue;
+    const title = link.querySelector('.info h2');
+    const description = link.querySelector('.info p');
+    if (info.title && title.textContent !== info.title) {
+      title.textContent = info.title;
+      changed = true;
+    }
+    if (info.description !== undefined && description.textContent !== info.description) {
+      description.textContent = info.description;
+      changed = true;
+    }
+  }
+  if (!changed && !fresh.length) return;
+  if (fresh.length) select('.grid').insertAdjacentHTML('afterbegin', fresh.join('\n'));
   entries = indexCards();
   select('#total').textContent = entries.length;
   for (const filter of filters) {
@@ -106,5 +142,5 @@ async function includeNewProjects() {
   refresh();
 }
 if (location.protocol === 'https:') {
-  includeNewProjects().catch(() => console.warn('使用已发布的书架目录。'));
+  syncShelf().catch(() => console.warn('使用已发布的书架目录。'));
 }

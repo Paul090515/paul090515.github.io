@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { additions, repositories } from '../assets/catalog.mjs';
+import { escape, repositories, syncProjects } from '../assets/catalog.mjs';
 
 const start = '        <!-- auto:start -->\n';
 const end = '        <!-- auto:end -->';
@@ -24,9 +24,18 @@ export async function update(html, repos) {
     saved.push(match[0].trimEnd());
     known.add(name);
   }
-  const fresh = await additions(repos, known);
+  const { fresh, changes } = await syncProjects(repos, known);
   const automatic = [...fresh, ...saved].map(card => card + '\n').join('');
-  const next = sections[0] + start + automatic + end + after;
+  const catalog = sections[0] + start + automatic + end + after;
+  const next = catalog.replace(/<a class="item"[^>]* data-project="([^"]+)"[^>]*>[\s\S]*?<\/a>/g, (card, name) => {
+    const info = changes.get(name.toLowerCase());
+    if (!info) return card;
+    if (info.title) card = card.replace(/<h2>[\s\S]*?<\/h2>/, () => '<h2>' + escape(info.title) + '</h2>');
+    if (info.description !== undefined) {
+      card = card.replace(/<p>[\s\S]*?<\/p>/, () => '<p>' + escape(info.description) + '</p>');
+    }
+    return card;
+  });
   const items = [...next.matchAll(links)];
   const counts = { all: items.length };
   for (const [, , group] of items) counts[group] = (counts[group] || 0) + 1;
