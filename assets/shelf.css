@@ -75,6 +75,12 @@ h2 { font-size: clamp(17px, 1.39vw, 20px); font-weight: 690; line-height: 1.4; l
 .cover::before { position: absolute; content: ""; top: 0; bottom: 0; left: 10%; width: 1px; background: #0002; box-shadow: 1px 0 0 #fff3; }
 .cover::after { position: absolute; content: ""; bottom: 10%; width: 32%; height: 2px; border-block: 1px solid; opacity: .75; }
 .cover span { position: absolute; top: 8%; left: 21%; font: 600 8px/1 ui-monospace, monospace; letter-spacing: 1px; }
+.cover .brand-icon { display: block; position: absolute; z-index: 1; top: 50%; left: 54%; width: 68%; aspect-ratio: 1; object-fit: contain; transform: translate(-50%,-50%); }
+.cover .optional-brand-icon { display: none; }
+.cover .optional-brand-icon.is-ready { display: block; }
+.cover .brand-icon:not(.optional-brand-icon) + .line,
+.cover .optional-brand-icon.is-ready + .line { display: none; }
+.cover > span:first-child { z-index: 2; }
 .cover .line { width: 54%; height: auto; stroke-width: 2.7; }
 .ivory { --bg: #f5f2e8; --fg: #182735; }
 .green { --bg: #107562; }

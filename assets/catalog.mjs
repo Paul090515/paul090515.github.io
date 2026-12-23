@@ -85,8 +85,10 @@ async function pageTitle(url) {
 function card(repo, url, title, intro) {
   const key = groupFor(repo, title);
   const [label, color] = groups[key];
+  const brand = url + 'assets/brand.svg';
   return `        <a class="item" data-auto data-project="${repo.name}" data-group="${key}" data-terms="${label}" href="${url}">
           <span class="cover ${color}" aria-hidden="true">
+            <img class="brand-icon optional-brand-icon" src="${brand}" alt="" decoding="async">
             <svg class="line" viewBox="0 0 42 42"><path d="M21 12Q13 6 4 8v24q9-2 17 4 8-6 17-4V8q-9-2-17 4v24"/></svg>
           </span>
           <div class="info">

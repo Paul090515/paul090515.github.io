@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import { repositories } from '../assets/catalog.mjs';
 import { update } from './sync.mjs';
 
@@ -15,6 +15,33 @@ const repo = (name, overrides) => ({
 const json = data => new Response(JSON.stringify(data));
 const page = title => new Response('<html><head><title>' + title + '</title></head><body>正文</body></html>',
   {headers: {'content-type': 'text/html; charset=utf-8'}});
+
+test('Fixed book cards retain their numbers and colors and use local brand artwork', async () => {
+  const books = new Map([
+    ['chatgpt-blackbook','svg'], ['qianwen-office-greenbook','png'], ['claude-code-orangebook','svg'],
+    ['gemini-bluebook','svg'], ['workbuddy-greenbook','png'], ['codex-whitepaper','svg'],
+    ['deepseek-bluebook','svg'], ['doubao-work-whitepaper','svg'], ['antigravity-whitepaper','svg'],
+    ['kimi-blackbook','svg'], ['grok-bot-blackbook','svg']
+  ]);
+  const total = count(html, /data-project="/g);
+  assert.ok(html.includes('<b id="total">' + total + '</b>'));
+  assert.ok(html.includes('全部<small>' + total + '</small>'));
+  for (const [name, extension] of books) {
+    const card = html.match(new RegExp('<a class="item"[^>]*data-project="' + name + '"[\\s\\S]*?<\\/a>'))?.[0];
+    if (name === 'grok-bot-blackbook' && !card) continue; // May have been hidden via shelf-hide.
+    assert.ok(card, name);
+    assert.match(card, /<span>\d{2}<\/span>/);
+    assert.match(card, /<span class="cover \w+"/);
+    assert.match(card, new RegExp('src="assets/brands/' + name + '\\.' + extension + '"'));
+    assert.match(card, /<svg(?: class="line")? viewBox="0 0 42 42"/);
+    await access(new URL('../assets/brands/' + name + '.' + extension, import.meta.url));
+  }
+  for (const name of ['desktop-pet','dsh-system-cleanup']) {
+    const card = html.match(new RegExp('<a class="item"[^>]*data-project="' + name + '"[\\s\\S]*?<\\/a>'))?.[0];
+    assert.ok(card);
+    assert.doesNotMatch(card, /brand-icon/);
+  }
+});
 
 test('Only anonymous published owner projects are eligible, including page two of the API', async t => {
   const ignored = [
@@ -115,4 +142,24 @@ test('Both original and generated cards follow title and description independent
   version = 5;
   newRepo.description = null;
   assert.equal(await update(partial, list), partial.replace('<p>新的笔记 $1</p>', '<p></p>'));
+});
+
+test('The curated Grok card stays single in auto-sync, and new projects can load a Pages brand.svg', async t => {
+  const grok = repo('grok-bot-blackbook', {description:'Grok 介绍'});
+  const nextBook = repo('new-blackbook', {description:'另一本书'});
+  t.mock.method(globalThis, 'fetch', async url => page(url.includes('/grok-bot-blackbook/')
+    ? 'Grok Bot 新标题' : '新书标题'));
+  const result = await update(html, [grok, nextBook]);
+  assert.equal(count(result, /data-project="grok-bot-blackbook"/g), 1);
+  if (html.includes('data-project="grok-bot-blackbook"')) {
+    const oldCover = html.split('data-project="grok-bot-blackbook"')[1].split('<div class="info">')[0];
+    assert.ok(result.includes(oldCover));
+  }
+  assert.equal(count(result, /data-auto data-project="new-blackbook"/g), 1);
+  assert.match(result, /data-project="new-blackbook"[\s\S]*?src="https:\/\/paul090515\.github\.io\/new-blackbook\/assets\/brand\.svg"/);
+  assert.match(result, /data-project="new-blackbook"[\s\S]*?<svg class="line" viewBox="0 0 42 42"/);
+  assert.match(result, /data-project="grok-bot-blackbook"[\s\S]*?<h2>Grok Bot 新标题<\/h2>/);
+  assert.match(result, /class="brand-icon optional-brand-icon"/);
+  assert.ok(result.includes('<b id="total">' + (base+2) + '</b>'));
+  assert.equal(await update(result, [grok, nextBook]), result);
 });

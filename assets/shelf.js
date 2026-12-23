@@ -6,6 +6,16 @@ const query = select('#query');
 const clear = select('#clear');
 const share = select('#share');
 const manual = select('#manual');
+const brandIconState = event => {
+  const image = event.target;
+  if (!(image instanceof HTMLImageElement) || !image.matches('.optional-brand-icon')) return;
+  image.classList.toggle('is-ready', event.type === 'load' && image.naturalWidth > 0);
+};
+document.addEventListener('load', brandIconState, true);
+document.addEventListener('error', brandIconState, true);
+document.querySelectorAll('.optional-brand-icon').forEach(image => {
+  if (image.complete) brandIconState({target:image,type:image.naturalWidth ? 'load' : 'error'});
+});
 const normalize = s => s.normalize('NFKC').toLowerCase().replace(/[\s·_\-，。、]/g, '');
 // Preserve the full source strings for search while avoiding a repeated book name.
 const indexCards = () => [...document.querySelectorAll('[data-project]')].map(link => {
@@ -21,8 +31,9 @@ const indexCards = () => [...document.querySelectorAll('[data-project]')].map(li
   }
   intro.hidden = summary === title;
   const prefix = summary.split('｜')[0];
+  const bookName = value => value.replace(/\s+\d+\.\d+$/, '').replace(/\s/g, '');
   if (prefix && summary.length > prefix.length + 1 && summary.startsWith(prefix + '｜')
-      && prefix.replace(/\s/g, '') === name.replace(/\s/g, '')) {
+      && bookName(prefix) === bookName(name)) {
     const duplicate = document.createElement('span');
     duplicate.hidden = true;
     duplicate.textContent = prefix + '｜';
