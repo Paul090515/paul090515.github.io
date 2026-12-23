@@ -65,7 +65,9 @@ test('A new project is searchable, escaped and stable across syncs; existing des
   let requests = 0;
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     requests++;
-    assert.equal(url, 'https://paul090515.github.io/new-guide/');
+    assert.equal(url, 'https://paul090515.github.io/new-guide/?shelf=title');
+    assert.equal(options.cache, 'no-store');
+    assert.equal(options.headers.Range, 'bytes=0-16383');
     assert.equal(options.credentials, 'omit');
     assert.equal(options.headers.Authorization, undefined);
     return page('网页开发 &amp; 实践');
@@ -74,6 +76,7 @@ test('A new project is searchable, escaped and stable across syncs; existing des
   assert.equal(count(first, /data-project="/g), base + 1);
   assert.ok(first.includes('<b id="total">' + (base+1) + '</b>'));
   assert.match(first, /data-project="new-guide" data-group="dev"/);
+  assert.ok(first.includes('href="https://paul090515.github.io/new-guide/"'));
   assert.match(first, /网页开发 &#38; 实践/);
   assert.doesNotMatch(first, /<img src=x>|\{\{example\}\}/);
   assert.equal(first.split('<!-- auto:end -->')[1], original.split('<!-- auto:end -->')[1]);
@@ -85,10 +88,11 @@ test('A new project is searchable, escaped and stable across syncs; existing des
 
 test('Broken links and attachments are skipped independently; failed API reads never replace the shelf', async t => {
   t.mock.method(globalThis, 'fetch', async url => {
-    if (url.endsWith('/missing/')) return new Response('Not found', {status:404});
-    if (url.endsWith('/download/')) return new Response('download', {headers:{'content-type':'text/html','content-disposition':'attachment'}});
-    if (url.endsWith('/file/')) return new Response('pdf',{headers:{'content-type':'application/pdf'}});
-    if (url.endsWith('/ready/')) return page('展览记录');
+    const path = new URL(url).pathname;
+    if (path === '/missing/') return new Response('Not found', {status:404});
+    if (path === '/download/') return new Response('download', {headers:{'content-type':'text/html','content-disposition':'attachment'}});
+    if (path === '/file/') return new Response('pdf',{headers:{'content-type':'application/pdf'}});
+    if (path === '/ready/') return page('展览记录');
     return new Response('try later', {status:503});
   });
   await assert.rejects(repositories(), /503/);
@@ -103,7 +107,7 @@ test('Both original and generated cards follow title and description independent
   const newRepo = repo('test-notes', { description:'首次介绍', topics:['shelf-tools'] });
   let version = 1;
   t.mock.method(globalThis, 'fetch', async url => {
-    const manual = url.endsWith('/kimi-blackbook/');
+    const manual = new URL(url).pathname === '/kimi-blackbook/';
     if (version === 3) return new Response('not ready', {status:404});
     if (version === 4) return page('');
     if (version === 5) throw new Error('temporary outage');

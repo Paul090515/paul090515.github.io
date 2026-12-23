@@ -122,7 +122,7 @@ window.addEventListener('pageshow', refresh);
 
 // Keep the static shelf usable even when the public API is offline or rate-limited.
 async function syncShelf() {
-  const { repositories, syncProjects } = await import('./catalog.mjs?v=3');
+  const { repositories, syncProjects } = await import('./catalog.mjs?v=4');
   const repos = await repositories();
   const { fresh, changes } = await syncProjects(repos, entries.map(item => item.link.dataset.project));
   let changed = false;

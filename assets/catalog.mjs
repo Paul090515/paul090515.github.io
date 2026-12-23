@@ -60,7 +60,10 @@ function decode(text) {
 }
 
 async function pageTitle(url) {
-  const res = await fetch(url, { ...options(), headers: { Range: 'bytes=0-16383' } });
+  // Keep partial responses out of the cache used for full-page navigation.
+  const res = await fetch(url + '?shelf=title', {
+    ...options(), cache: 'no-store', headers: { Range: 'bytes=0-16383' }
+  });
   if (![200, 206].includes(res.status) || !/^text\/html\b/i.test(res.headers.get('content-type') || '')
       || /attachment/i.test(res.headers.get('content-disposition') || '')) return null;
 
