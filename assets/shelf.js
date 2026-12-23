@@ -9,12 +9,44 @@ const manual = select('#manual');
 const brandIconState = event => {
   const image = event.target;
   if (!(image instanceof HTMLImageElement) || !image.matches('.optional-brand-icon')) return;
-  image.classList.toggle('is-ready', event.type === 'load' && image.naturalWidth > 0);
+  image.dataset.requested ||= image.src;
+  const ready = event.type === 'load' && image.naturalWidth > 0;
+  image.classList.toggle('is-ready', ready);
+  if (!ready && image.complete && !image.naturalWidth) {
+    const root = image.closest('[data-project]').href;
+    const paths = ['assets/brand.svg', 'assets/brand.png', 'assets/brand.webp'];
+    const next = paths.findIndex(path => image.src === root + path) + 1;
+    if (paths[next]) image.src = root + paths[next];
+  }
 };
 document.addEventListener('load', brandIconState, true);
 document.addEventListener('error', brandIconState, true);
 document.querySelectorAll('.optional-brand-icon').forEach(image => {
+  image.dataset.requested ||= image.src;
   if (image.complete) brandIconState({target:image,type:image.naturalWidth ? 'load' : 'error'});
+});
+
+// Show the bundled artwork until the current edition's own image really loads.
+function useBrand(image, url) {
+  if (!image || !url || image.dataset.requested === url) return;
+  image.dataset.requested = url;
+  if (image.classList.contains('optional-brand-icon')) {
+    if (image.src !== url) {
+      image.classList.remove('is-ready');
+      image.src = url;
+    }
+    return;
+  }
+  const probe = new Image();
+  probe.onload = () => {
+    if (probe.naturalWidth && image.dataset.requested === url) image.src = url;
+  };
+  probe.src = url;
+}
+document.querySelectorAll('.brand-icon:not(.optional-brand-icon)').forEach(image => {
+  const root = image.closest('[data-project]').href;
+  const url = image.dataset.brand || (image.src.endsWith('.svg') && root + 'assets/brand.svg');
+  useBrand(image, url);
 });
 const normalize = s => s.normalize('NFKC').toLowerCase().replace(/[\s·_\-，。、]/g, '');
 // Preserve the full source strings for search while avoiding a repeated book name.
@@ -122,13 +154,25 @@ window.addEventListener('pageshow', refresh);
 
 // Keep the static shelf usable even when the public API is offline or rate-limited.
 async function syncShelf() {
-  const { repositories, syncProjects } = await import('./catalog.mjs?v=4');
+  const { repositories, syncProjects } = await import('./catalog.mjs?v=5');
   const repos = await repositories();
-  const { fresh, changes } = await syncProjects(repos, entries.map(item => item.link.dataset.project));
+  const numbers = JSON.parse(select('#shelf-numbers').textContent);
+  const current = new Map(entries.map(({ link }) => [link.dataset.project.toLowerCase(), {
+    group: link.dataset.group, terms: link.dataset.terms, color: link.querySelector('.cover').classList[1],
+    number: link.querySelector('.cover > span')?.textContent
+  }]));
+  const { fresh, changes } = await syncProjects(repos, current, numbers);
   let changed = false;
   for (const { link } of entries) {
     const info = changes.get(link.dataset.project.toLowerCase());
-    if (!info) continue;
+    if (!info) {
+      // Keep the original links, retire auto-added items no longer in the public list.
+      if (link.hasAttribute('data-auto')) {
+        link.remove();
+        changed = true;
+      }
+      continue;
+    }
     const title = link.querySelector('.info h2');
     const description = link.querySelector('.info p');
     if (info.title && title.textContent !== info.title) {
@@ -139,6 +183,24 @@ async function syncShelf() {
       description.textContent = info.description;
       changed = true;
     }
+    if (info.group) {
+      const cover = link.querySelector('.cover');
+      if (link.dataset.group !== info.group) {
+        link.dataset.group = info.group;
+        link.dataset.terms = info.terms;
+        changed = true;
+      }
+      cover.className = 'cover ' + info.color;
+      if (info.number) {
+        const number = document.createElement('span');
+        number.textContent = info.number;
+        cover.prepend(number);
+      }
+      const image = cover.querySelector('.brand-icon');
+      if (image && (image.matches('.optional-brand-icon') || info.explicitIcon || image.dataset.brand)) {
+        useBrand(image, info.brand);
+      }
+    }
   }
   if (!changed && !fresh.length) return;
   if (fresh.length) select('.grid').insertAdjacentHTML('afterbegin', fresh.join('\n'));
@@ -148,7 +210,10 @@ async function syncShelf() {
     const key = filter.dataset.filter;
     const n = key === 'all' ? entries.length : entries.filter(item => item.link.dataset.group === key).length;
     filter.querySelector('small').textContent = n;
-    if (key === 'other') filter.hidden = n === 0;
+    if (key === 'other') {
+      filter.hidden = n === 0;
+      if (!n && group === key) group = 'all';
+    }
   }
   refresh();
 }

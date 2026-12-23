@@ -24,7 +24,17 @@ export async function update(html, repos) {
     saved.push(match[0].trimEnd());
     known.add(name);
   }
-  const { fresh, changes } = await syncProjects(repos, known);
+  const ledger = /(<script id="shelf-numbers" type="application\/json">)([^<]+)(<\/script>)/;
+  const numbers = JSON.parse(html.match(ledger)?.[2]);
+  const current = new Map();
+  for (const [card, name, group, terms] of html.matchAll(/<a class="item"[^>]* data-project="([^"]+)" data-group="(\w+)" data-terms="([^"]*)"[\s\S]*?<\/a>/g)) {
+    current.set(name.toLowerCase(), {
+      group, terms, color: card.match(/class="cover (\w+)"/)[1],
+      number: card.match(/<span>(\d+)<\/span>/)?.[1]
+    });
+  }
+  if (current.size !== [...html.matchAll(links)].length) throw Error('Missing or duplicate project metadata');
+  const { fresh, changes } = await syncProjects(repos, current, numbers);
   const automatic = [...fresh, ...saved].map(card => card + '\n').join('');
   const catalog = sections[0] + start + automatic + end + after;
   const next = catalog.replace(/<a class="item"[^>]* data-project="([^"]+)"[^>]*>[\s\S]*?<\/a>/g, (card, name) => {
@@ -34,8 +44,24 @@ export async function update(html, repos) {
     if (info.description !== undefined) {
       card = card.replace(/<p>[\s\S]*?<\/p>/, () => '<p>' + escape(info.description) + '</p>');
     }
+    if (info.group) {
+      card = card.replace(/data-group="[^"]+" data-terms="[^"]*"/,
+        () => 'data-group="' + info.group + '" data-terms="' + info.terms + '"')
+        .replace(/class="cover \w+"/, 'class="cover ' + info.color + '"');
+      if (info.number) {
+        card = card.replace(/(<span class="cover \w+"[^>]*>)/, '$1\n            <span>' + info.number + '</span>');
+      }
+      if (info.brand) {
+        card = card.replace(/<img class="brand-icon[^>]+>/, image => {
+          if (image.includes('optional-brand-icon')) return image.replace(/src="[^"]+"/, 'src="' + info.brand + '"');
+          // Retain the local artwork as a fallback for the original editions.
+          const local = image.replace(/ data-brand="[^"]+"/, '');
+          return !info.explicitIcon ? local : local.replace(' alt=', ' data-brand="' + info.brand + '" alt=');
+        });
+      }
+    }
     return card;
-  });
+  }).replace(ledger, (_, open, data, close) => open + JSON.stringify(numbers) + close);
   const items = [...next.matchAll(links)];
   const counts = { all: items.length };
   for (const [, , group] of items) counts[group] = (counts[group] || 0) + 1;

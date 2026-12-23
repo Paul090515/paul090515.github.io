@@ -83,7 +83,8 @@ test('A new project is searchable, escaped and stable across syncs; existing des
   assert.equal(await update(first, list), first);
   assert.equal(requests, 2);
   const removed = await update(first, []);
-  assert.equal(removed, await update(original, []));
+  assert.deepEqual(numbersOf(removed), numbersOf(first));
+  assert.equal(removed.split('<body>')[1], (await update(original, [])).split('<body>')[1]);
 });
 
 test('Broken links and attachments are skipped independently; failed API reads never replace the shelf', async t => {
@@ -99,7 +100,8 @@ test('Broken links and attachments are skipped independently; failed API reads n
   const result = await update(original, ['missing','file','download','ready'].map(name => repo(name)));
   assert.equal(count(result,/data-auto data-project=/g),1);
   assert.match(result,/data-project="ready" data-group="other"/);
-  assert.match(result,/data-filter="other" aria-pressed="false">其他<small>1/);
+  const others = count(original, /data-group="other"/g) + 1;
+  assert.ok(result.includes('data-filter="other" aria-pressed="false">其他<small>' + others + '</small>'));
 });
 
 test('Both original and generated cards follow title and description independently, without changing their design', async t => {
@@ -121,7 +123,10 @@ test('Both original and generated cards follow title and description independent
   assert.ok(first.includes('<h2>笔记1 &#38; 时间</h2>'));
   assert.ok(first.includes('<p>首次介绍</p>'));
   const structure = source => source.replace(/<h2>.*?<\/h2>|<p>.*?<\/p>/g, '');
-  assert.equal(structure(first.split('<!-- auto:end -->')[1]), structure(original.split('<!-- auto:end -->')[1]));
+  const untouched = source => source.split('<!-- auto:end -->')[1]
+    .replace(/<a class="item" data-project="kimi-blackbook"[\s\S]*?<\/a>/, '');
+  assert.equal(untouched(first), untouched(original));
+  assert.match(find(first, 'kimi-blackbook'), /<span>10<\/span>[\s\S]*assets\/brands\/kimi-blackbook\.svg/);
 
   version = 2;
   originalRepo.description = '新版 $& <img onerror=x>';
@@ -155,10 +160,7 @@ test('The curated Grok card stays single in auto-sync, and new projects can load
     ? 'Grok Bot 新标题' : '新书标题'));
   const result = await update(html, [grok, nextBook]);
   assert.equal(count(result, /data-project="grok-bot-blackbook"/g), 1);
-  if (html.includes('data-project="grok-bot-blackbook"')) {
-    const oldCover = html.split('data-project="grok-bot-blackbook"')[1].split('<div class="info">')[0];
-    assert.ok(result.includes(oldCover));
-  }
+  assert.match(find(result, grok.name), /cover black[\s\S]*<span>13<\/span>[\s\S]*assets\/brands\/grok-bot-blackbook\.svg/);
   assert.equal(count(result, /data-auto data-project="new-blackbook"/g), 1);
   assert.match(result, /data-project="new-blackbook"[\s\S]*?src="https:\/\/paul090515\.github\.io\/new-blackbook\/assets\/brand\.svg"/);
   assert.match(result, /data-project="new-blackbook"[\s\S]*?<svg class="line" viewBox="0 0 42 42"/);
@@ -166,4 +168,115 @@ test('The curated Grok card stays single in auto-sync, and new projects can load
   assert.match(result, /class="brand-icon optional-brand-icon"/);
   assert.ok(result.includes('<b id="total">' + (base+2) + '</b>'));
   assert.equal(await update(result, [grok, nextBook]), result);
+});
+
+const find = (source, name) => source.split('data-project="' + name + '"')[1]?.split('</a>')[0];
+const numbersOf = source => JSON.parse(source.match(/id="shelf-numbers"[^>]*>([^<]+)/)[1]);
+const nextNumber = Math.max(...Object.values(numbersOf(original))) + 1;
+const withHead = (title, tags) => new Response('<head><title>' + title + '</title>' + tags + '</head>', {
+  headers: { 'content-type': 'text/html' }
+});
+
+test('New books get stable numbers by creation time, including after hiding and restoring a project', async t => {
+  const first = repo('aurora-blackbook', { id: 111, created_at: '2026-01-01', description: '代码开发' });
+  const second = repo('mint-bluebook', { id: 112, created_at: '2026-02-01', topics: ['shelf-office'] });
+  const tool = repo('plugin', { id: 110, created_at: '2025-01-01', topics: ['shelf-tools'] });
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.includes('aurora')) {
+      await new Promise(resolve => setTimeout(resolve, 8));
+      return page('极光使用说明黑皮书');
+    }
+    if (url.includes('mint')) return page('薄荷使用蓝皮书');
+    if (url.includes('plugin')) return page('桌面插件');
+    return page('新书使用说明绿皮书');
+  });
+  const added = await update(original, [second, tool, first, first]);
+  assert.equal(count(added, /data-project="aurora-blackbook"/g), 1);
+  assert.match(find(added, first.name), /data-group="dev"[\s\S]*cover black/);
+  assert.match(find(added, second.name), /data-group="office"[\s\S]*cover azure/);
+  assert.ok(find(added, first.name).includes('<span>' + nextNumber + '</span>'));
+  assert.ok(find(added, second.name).includes('<span>' + (nextNumber + 1) + '</span>'));
+  assert.doesNotMatch(find(added, tool.name), /<span>\d+<\/span>/);
+  assert.equal(await update(added, [first, tool, second]), added);
+  const third = repo('new-guide', { id: 113, created_at: '2026-03-01' });
+  const hidden = await update(added, [first, third]);
+  assert.equal(find(hidden, second.name), undefined);
+  assert.ok(find(hidden, third.name).includes('<span>' + (nextNumber + 2) + '</span>'));
+  const restored = await update(hidden, [second, third, first]);
+  assert.equal(find(restored, second.name), find(added, second.name));
+  const renamed = await update(restored, [{ ...second, name: 'mint-edition' }, third, first]);
+  assert.ok(find(renamed, 'mint-edition').includes('<span>' + (nextNumber + 1) + '</span>'));
+  assert.equal(new Set(Object.values(numbersOf(renamed))).size, Object.keys(numbersOf(renamed)).length);
+});
+
+test('Changes refresh the cover, category, brand and search label without renumbering', async t => {
+  const kimi = repo('kimi-blackbook', {topics:['shelf-dev'], description:'更新后的开发手册'});
+  const newBook = repo('old-bluebook', { description:'资料整理' });
+  let title = '新版白皮书';
+  let tags = '<meta content="office" name="shelf-category"><meta name="shelf-icon" content="./images/edition.png">';
+  t.mock.method(globalThis, 'fetch', async url => url.includes('kimi')
+    ? withHead('Kimi 使用说明橙皮书', '<meta name="shelf-icon" content="images/kimi.svg">')
+    : withHead(title, tags));
+  const added = await update(original, [kimi, newBook]);
+  const card = find(added, kimi.name);
+  assert.match(card, /data-group="dev" data-terms="[^"]*编程开发"/);
+  assert.doesNotMatch(card, /对话与研究/);
+  assert.match(card, /cover orange[\s\S]*<span>10<\/span>/);
+  assert.match(card, /data-brand="https:\/\/paul090515\.github\.io\/kimi-blackbook\/images\/kimi.svg"/);
+  assert.match(card, /更新后的开发手册/);
+  assert.match(find(added, newBook.name), /data-group="office"[\s\S]*cover ivory[\s\S]*\/images\/edition.png/);
+  title = '新版办公黑皮书';
+  tags = '<meta name="shelf-color" content="purple"><meta name="shelf-category" content="talk"><link rel="icon" href="app.webp">';
+  const changed = await update(added, [kimi, newBook]);
+  assert.match(find(changed, newBook.name), /data-group="talk" data-terms="对话与研究"[\s\S]*cover purple[\s\S]*\/app.webp/);
+  assert.deepEqual(numbersOf(added), numbersOf(changed));
+  assert.equal(await update(changed, [kimi, newBook]), changed);
+  tags = '';
+  const cleared = await update(changed, [kimi, newBook]);
+  assert.match(find(cleared, newBook.name), /data-group="office"[\s\S]*cover black[\s\S]*\/assets\/brand.svg/);
+});
+
+test('Unsafe paths, fake tags, invalid categories and color values cannot enter the catalog', async t => {
+  let icon;
+  t.mock.method(globalThis, 'fetch', async () => withHead('开发红皮书',
+    '<meta name="shelf-category" content="__proto__"><meta name="shelf-color" content="constructor">' +
+    '<script>const x = \'<meta name="shelf-category" content="talk">\'</script>' +
+    '<!-- <meta name="shelf-icon" content="wrong.svg"> -->' +
+    '<meta name="shelf-icon" content="' + icon + '">'));
+  for (icon of ['../bad.svg', '//untrusted.example/a.png', 'javascript:foo', 'a%2f..%2fb.png', 'example.html']) {
+    const result = await update(original, [repo('demo')]);
+    assert.match(find(result, 'demo'), /data-group="dev"[\s\S]*cover red[\s\S]*\/demo\/assets\/brand.svg/);
+    assert.ok(!result.includes(icon));
+  }
+});
+
+test('Mixed product titles and worked examples keep the correct primary subject', async t => {
+  const cases = [
+    ['orca-blackbook', 'Orca 使用说明黑皮书 · 多 Agent 协作', 'dev', 'black', '14'],
+    ['chatgpt-blackbook', 'Open AI白皮书 · ChatGPT 与 Codex 使用指南', 'talk', 'ivory', '01'],
+    ['desktop-pet', 'Codex Pets 桌面宠物素材包', 'tools', 'pet', '11'],
+    ['deepseek-bluebook', 'DeepSeek 使用说明蓝皮书', 'talk', '(blue|azure)', '07'],
+    ['workbuddy-greenbook', 'WorkBuddy 使用说明绿皮书', 'office', '(mint|green)', '05']
+  ];
+  t.mock.method(globalThis, 'fetch', async url => page(cases.find(([name]) => url.includes('/' + name + '/'))[1]));
+  const result = await update(html, cases.map(([name]) => repo(name, {description:'提供 API 与办公协作示例'})));
+  for (const [name, , group, color, number] of cases) {
+    const card = find(result, name);
+    assert.ok(card.includes('data-group="' + group + '"'));
+    assert.match(card, new RegExp('class="cover ' + color + '"'));
+    assert.ok(card.includes('<span>' + number + '</span>'));
+  }
+});
+
+test('A restored title keeps its number and a local brand backup, including an explicit standard path', async t => {
+  t.mock.method(globalThis, 'fetch', async () => withHead('Orca 使用说明黑皮书',
+    '<meta name="shelf-icon" content="assets/brand.svg">'));
+  const orca = repo('orca-blackbook');
+  const restored = await update(original, [orca]);
+  const card = find(restored, orca.name);
+  assert.match(card, /<span>14<\/span>[\s\S]*src="assets\/brands\/orca-blackbook.svg"/);
+  assert.match(card, /data-brand="https:\/\/paul090515.github.io\/orca-blackbook\/assets\/brand.svg"/);
+  assert.equal(await update(restored, [orca]), restored);
+  await assert.rejects(update(original.replace('"orca-blackbook":14', '"orca-blackbook":13'), []),
+    /Invalid or duplicate shelf numbers/);
 });
