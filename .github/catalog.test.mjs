@@ -21,14 +21,14 @@ test('Fixed book cards retain their numbers and colors and use local brand artwo
     ['chatgpt-blackbook','svg'], ['qianwen-office-greenbook','png'], ['claude-code-orangebook','svg'],
     ['gemini-bluebook','svg'], ['workbuddy-greenbook','png'], ['codex-whitepaper','svg'],
     ['deepseek-bluebook','svg'], ['doubao-work-whitepaper','svg'], ['antigravity-whitepaper','svg'],
-    ['kimi-blackbook','svg'], ['grok-bot-blackbook','svg']
+    ['kimi-blackbook','svg'], ['grok-bot-blackbook','svg'], ['orca-blackbook','svg']
   ]);
   const total = count(html, /data-project="/g);
   assert.ok(html.includes('<b id="total">' + total + '</b>'));
   assert.ok(html.includes('全部<small>' + total + '</small>'));
   for (const [name, extension] of books) {
     const card = html.match(new RegExp('<a class="item"[^>]*data-project="' + name + '"[\\s\\S]*?<\\/a>'))?.[0];
-    if (name === 'grok-bot-blackbook' && !card) continue; // May have been hidden via shelf-hide.
+    if (['grok-bot-blackbook', 'orca-blackbook'].includes(name) && !card) continue; // May have been hidden via shelf-hide.
     assert.ok(card, name);
     assert.match(card, /<span>\d{2}<\/span>/);
     assert.match(card, /<span class="cover \w+"/);
