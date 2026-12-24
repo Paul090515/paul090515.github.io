@@ -10,6 +10,7 @@ const html = (title, icon='/icon.png') => Buffer.from(`<html><head><title>${titl
 const setup = (rows, opts={}) => discovery({
   directoryReader: async () => rows,
   brandReader: async () => [],
+  websiteReader: async () => [],
   bookSources: async () => [],
   read: async url => url.pathname === '/' ? {status:200,type:'text/html',bytes:html('Obsidian - Notes')} : {status:200,type:'image/png',bytes:png},
   ...opts
@@ -144,17 +145,17 @@ test('only a verified image registers a new product, and a repeat sync reuses bo
 if (process.env.CHECK_SITES === 'true') test('live directory and vendor icons', {timeout:150000}, async () => {
   const find = discovery({bookSources:async () => []});
   let checked = 0, alternate = 0;
-  for (const key of ['obsidian', 'raycast', 'typora', 'zed', 'openrouter', 'excalidraw', 'kaggle', 'huggingface']) {
+  for (const key of ['obsidian', 'raycast', 'typora', 'zed', 'openrouter', 'excalidraw', 'kaggle', 'huggingface', 'elevenlabs']) {
     try {
       const result = await find(key, '', encodeIcon);
       if (!result) continue;
-      console.log('Verified site', result.entry.name, result.entry.wikidata || result.entry.cask, result.entry.homepage, result.entry.icon);
-      if (result.entry.wikidata) alternate++;
+      console.log('Verified site', result.entry.name, result.entry.wikidata || result.entry.twofa || result.entry.cask, result.entry.homepage, result.entry.icon);
+      if (result.entry.wikidata || result.entry.twofa) alternate++;
       checked++;
     } catch (error) {
       console.warn('Site check unavailable', key, error.message);
     }
   }
   assert.ok(checked > alternate, 'No Homebrew icons received');
-  assert.ok(alternate > 0, 'No independently confirmed Wikidata icons received');
+  assert.ok(alternate > 0, 'No independently confirmed non-Homebrew icons received');
 });

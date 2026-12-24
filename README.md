@@ -25,9 +25,11 @@
 
 1. **照常写书名。** 例如「Obsidian 使用白皮书」。书架从主标题提取完整产品名。副标题或正文里提到的其他产品不参与匹配。
 2. **检查已有来源。** 书架优先使用书中的图标，其次查找[预先核对的来源](.github/official-icons.mjs)和[自动核验名单](.github/verified-sites.json)。遇到缺图的新产品，后台先按完整产品名检索 [Homebrew 软件目录](https://formulae.brew.sh/docs/api/)。
-3. **查找 Homebrew 没有收录的产品。** 后台检索 [Simple Icons 品牌目录](https://github.com/simple-icons/simple-icons/blob/master/data/simple-icons.json)，也会查看书中已有的 `sources.json` 里标为「官网」的链接。这两处至少要有一处能提供域名线索。后台只用公开产品名搜索 [Wikidata](https://www.wikidata.org/wiki/Property:P856)，核对同名条目中仍有效的官方网站字段。只采纳有中文或英文维基百科条目、且官网与已有域名线索一致的结果。不会把说明书正文、简介或仓库地址作为搜索词。
+3. **查找 Homebrew 没有收录的产品。** 后台按完整产品名检索 [Simple Icons 品牌目录](https://github.com/simple-icons/simple-icons/blob/master/data/simple-icons.json)和 [2FA Directory 网站目录](https://2fa.directory/api)，也会查看书中已有的 `sources.json` 里标为「官网」的链接。网站目录的域名和品牌资料或书内官网一致时，直接核对该站。只有一条域名线索时，后台会用公开产品名搜索 [Wikidata 的官方网站字段](https://www.wikidata.org/wiki/Property:P856)。只采纳有中文或英文维基百科条目、且现用官网与线索一致的结果。不会把说明书正文、简介或仓库地址作为搜索词。
 4. **核对官网。** 书架不会直接访问书中给出的外部链接。缺少书内官网链接时，域名还须与产品名或目录中的别名吻合。官网页面须能确认产品名，图标须来自该站，格式为 PNG 或 ICO，最大 256 KiB。页面未声明图标时会尝试同站的 `/favicon.ico`。
-5. **登记和缓存。** 图标通过检查后，后台将产品名、Homebrew 或 Wikidata 的条目编号、官网和图标地址写入自动核验名单。图标保存在书架内，读者无需连接产品官网。后续同步会复用缓存，书里补上的图标始终优先。
+5. **登记和缓存。** 图标通过检查后，后台将产品名、核验来源、官网和图标地址写入自动核验名单。图标保存在书架内，读者无需连接产品官网。后续同步会复用缓存，书里补上的图标始终优先。
+
+网站名称和域名数据来自 [2factorauth](https://github.com/2factorauth) 维护的 [2FA Directory](https://2fa.directory/)。书架只读取公开目录，不涉及个人账号或验证码。
 
 预先核对过的官网来源包括 Muse、Mira、Orca、Notion、Cursor、Kimi、千问办公、豆包工作、DeepSeek、Gemini、Claude、OpenAI、ChatGPT、Figma、NotebookLM、Canva、Antigravity 和 Perplexity。Claude Code、Codex、Grok 和 WorkBuddy 沿用书架已有的品牌图。
 

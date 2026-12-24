@@ -9,11 +9,12 @@ const encode = (data, type) => type === 'image/png' && data.equals(bytes) ? 'dat
 const row = { title: 'OpenRouter', source: home };
 const entity = { name: 'OpenRouter', id: 'Q140795851', homepage: home };
 const page = Buffer.from('<title>OpenRouter</title><link rel="icon" href="/icon.png">');
-const setup = ({brew = [], brands = [row], entities = [entity], sources = [], onRead} = {}) =>
+const setup = ({brew = [], brands = [row], sites = [], entities = [entity], sources = [], onRead} = {}) =>
   discovery({
     directoryReader: async () => brew,
     bookSources: async () => sources,
     brandReader: async () => brands,
+    websiteReader: async () => sites,
     entityReader: async () => entities,
     read: async url => onRead?.(url) ?? (url.pathname === '/'
       ? { status: 200, type: 'text/html', bytes: page }
@@ -40,6 +41,47 @@ test('accepts a Wikidata match confirmed by the book official-site link', async 
   const result = await setup({ brands: [], sources: ['openrouter.ai'] })(key, '', encode);
   assert.equal(result.entry.homepage, home);
   assert.equal(result.entry.wikidata, entity.id);
+});
+
+test('a named directory and matching brand work independently of Wikidata and can be reused', async () => {
+  const sites = [{name:'OpenRouter',domain:'openrouter.ai'}];
+  const result = await setup({sites,entities:[]})(key, '', encode);
+  assert.equal(result.entry.twofa, 'openrouter.ai');
+  assert.equal(result.entry.homepage, home);
+  assert.equal(result.entry.wikidata, undefined);
+  const reuse = setup({sites:[],brands:[],entities:[]});
+  assert.deepEqual(await reuse(key,'',encode,result.entry), result);
+  assert.equal(await reuse(key,'',encode,{...result.entry,homepage:'https://other.org/'}), undefined);
+  assert.equal(await setup({sites,brands:[],entities:[]})(key,'',encode), undefined);
+  assert.equal((await setup({sites,brands:[]})(key,'',encode)).entry.wikidata, entity.id);
+});
+
+test('a conflicting or malformed domain cannot be sent to the vendor or overridden by another source', async () => {
+  for (const domain of ['elsewhere.org','10.0.0.1','x@openrouter.ai','openrouter.ai/path','openrouter.ai:81']) {
+    const sites = [{name:'OpenRouter',domain}];
+    assert.equal(await setup({sites,onRead:() => assert.fail('unexpected request')})(key,'',encode),undefined);
+  }
+});
+
+test('a Wikidata outage cannot prevent two independent directories from agreeing', async t => {
+  let loads = 0;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.headers.Authorization, undefined);
+    loads++;
+    if (url === 'https://api.2fa.directory/v3/all.json') return Response.json([['OpenRouter',{domain:'openrouter.ai'}]]);
+    assert.equal(new URL(url).hostname, 'raw.githubusercontent.com');
+    return Response.json([row]);
+  });
+  const find = discovery({
+    directoryReader:async () => [], bookSources:async () => [],
+    entityReader:async () => assert.fail('unnecessary external search'),
+    read:async url => url.pathname === '/' ? {status:200,type:'text/html',bytes:page} : {status:200,type:'image/png',bytes}
+  });
+  assert.equal((await find(key, '', encode)).entry.twofa, 'openrouter.ai');
+  assert.equal((await find(key, '', encode)).entry.twofa, 'openrouter.ai');
+  assert.equal(loads, 2);
 });
 
 test('does not use alternate sources to bypass an ambiguous Homebrew match', async () => {

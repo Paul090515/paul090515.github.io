@@ -35,10 +35,20 @@ export async function brandDirectory() {
   return rows;
 }
 
+// Only the public service name and domain are used, never sign-in data.
+export async function websiteDirectory() {
+  const rows = await publicJSON('https://api.2fa.directory/v3/all.json', 3 * 1024 * 1024);
+  if (!Array.isArray(rows) || !rows.length) throw Error('Website directory unavailable');
+  return rows.map(([name, info]) => ({name, domain:info.domain}));
+}
+
 async function wikidata(params) {
   const query = new URLSearchParams({format:'json', maxlag:'5', ...params});
   const result = await publicJSON(api + '?' + query, 3 * 1024 * 1024);
-  if (result.error) throw Error('Wikidata unavailable');
+  if (result.error) {
+    const code = String(result.error.code || '').replace(/[^a-z0-9-]/gi, '').slice(0, 60);
+    throw Error('Wikidata unavailable ' + code);
+  }
   return result;
 }
 

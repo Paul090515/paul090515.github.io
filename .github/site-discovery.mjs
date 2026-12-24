@@ -3,7 +3,7 @@
 import { lookup } from 'node:dns/promises';
 import { get } from 'node:https';
 import { BlockList, isIPv4 } from 'node:net';
-import { brandDirectory, keyOf, readJSON, searchSites } from './product-search.mjs';
+import { brandDirectory, keyOf, readJSON, searchSites, websiteDirectory } from './product-search.mjs';
 
 const directory = 'https://formulae.brew.sh/api/cask.json';
 const hostKey = url => url.hostname.replace(/^www\./, '');
@@ -80,7 +80,7 @@ function candidate(records, key) {
     if (!home || home.search || typeof row.token !== 'string' || !/^[a-z0-9@.+-]+$/.test(row.token)) return null;
     if (found && (hostKey(found.home) !== hostKey(home) ||
         found.home.pathname.replace(/\/$/, '') !== home.pathname.replace(/\/$/, ''))) return null;
-    if (!found) found = {home, name, token: row.token, names: row.name};
+    if (!found) found = {home, name, source:{cask:row.token}, names:row.name};
   }
   return found;
 }
@@ -130,28 +130,47 @@ function wikiMatch(row, key) {
   if (typeof row?.name !== 'string' || keyOf(row.name) !== key || !/^Q[1-9]\d*$/.test(row.id)) return;
   const home = site(row.homepage);
   if (!home || home.search) return;
-  return {name:row.name, names:[row.name], home, wikidata:row.id};
+  return {name:row.name, names:[row.name], home, source:{wikidata:row.id}};
 }
 
-// Only Wikidata's official website field may supply the destination. A brand
-// source or a reference in the book can corroborate its host, never replace it.
-async function alternate(key, links, brands, entityReader) {
+function websiteMatch(name, domain, key, homepage) {
+  if (typeof name !== 'string' || keyOf(name) !== key || typeof domain !== 'string' ||
+      !/^[a-z0-9.-]+$/.test(domain)) return;
+  const listed = site('https://' + domain + '/');
+  const home = homepage === undefined ? listed : site(homepage);
+  if (!listed || !home || home.search || hostKey(listed) !== hostKey(home)) return;
+  return {name, names:[name], home, source:{twofa:domain}};
+}
+
+// Look up public catalogs locally first. A brand link or a book reference
+// can confirm a directory host, but never becomes the destination itself.
+async function alternate(key, links, brands, websites, entityReader) {
   const rows = brands.filter(b => typeof b?.title === 'string' && keyOf(b.title) === key);
-  if (rows.length > 1) return;
+  const entries = websites.filter(w => typeof w?.name === 'string' && keyOf(w.name) === key);
+  if (rows.length > 1 || entries.length > 1) return;
   const brand = rows[0];
   const hosts = new Set(links);
   for (const value of [brand?.source, brand?.guidelines]) {
     const url = value && site(value);
     if (url) hosts.add(hostKey(url));
   }
-  if (hosts.size !== 1 || hosts.has('')) return;
-  const query = brand?.title || key;
+  if (hosts.size > 1 || hosts.has('')) return;
+  if (entries.length) {
+    const {name, domain} = entries[0];
+    const listed = websiteMatch(brand?.title || name, domain, key);
+    if (!listed) return;
+    const host = hostKey(listed.home);
+    if (hosts.size) return hosts.has(host) ? listed : undefined;
+    hosts.add(host);
+  }
+  if (!hosts.size) return;
+  const query = brand?.title || entries[0]?.name || key;
   if (!/^[\p{Script=Han}a-zA-Z0-9 _-]{2,64}$/u.test(query)) return;
   let match;
   for (const row of await entityReader(query)) {
     const next = wikiMatch(row, key);
     if (!next || !hosts.has(hostKey(next.home))) return;
-    if (match && (match.wikidata !== next.wikidata || match.home.href !== next.home.href)) return;
+    if (match && (match.source.wikidata !== next.source.wikidata || match.home.href !== next.home.href)) return;
     match = next;
   }
   return match;
@@ -159,9 +178,9 @@ async function alternate(key, links, brands, entityReader) {
 
 export function discovery({
   directoryReader = catalog, read = request, bookSources = references,
-  brandReader = brandDirectory, entityReader = searchSites
+  brandReader = brandDirectory, websiteReader = websiteDirectory, entityReader = searchSites
 } = {}) {
-  let records, brands;
+  let records, directories;
   const searches = new Map();
   const search = query => {
     if (!searches.has(query)) searches.set(query, entityReader(query));
@@ -171,9 +190,13 @@ export function discovery({
     if (!/^[\p{Script=Han}a-z0-9]{2,48}$/u.test(key) || !/[\p{Script=Han}a-z]/u.test(key)) return;
     let match;
     if (registered) {
-      match = registered.wikidata
-        ? wikiMatch({...registered, id:registered.wikidata}, key)
-        : candidate([{name:[registered.name], token:registered.cask, homepage:registered.homepage}], key);
+      if (registered.twofa) {
+        match = websiteMatch(registered.name, registered.twofa, key, registered.homepage);
+      } else if (registered.wikidata) {
+        match = wikiMatch({...registered, id:registered.wikidata}, key);
+      } else {
+        match = candidate([{name:[registered.name], token:registered.cask, homepage:registered.homepage}], key);
+      }
       if (!match) return;
     } else {
       records ??= directoryReader();
@@ -182,8 +205,9 @@ export function discovery({
     }
     const links = await bookSources(root);
     if (!match) {
-      brands ??= brandReader();
-      match = await alternate(key, links, await brands, search);
+      directories ??= Promise.allSettled([brandReader(), websiteReader()]);
+      const [brands, websites] = await directories;
+      match = await alternate(key, links, brands.value || [], websites.value || [], search);
       if (!match) return;
     }
     let {home} = match;
@@ -204,10 +228,7 @@ export function discovery({
       const res = await read(new URL(href), 256 * 1024);
       if (res.status !== 200) continue;
       const image = encode(res.bytes, res.type);
-      if (image) {
-        const source = match.wikidata ? {wikidata:match.wikidata} : {cask:match.token};
-        return {image, entry: {name: match.name, ...source, homepage: home.href, icon: href}};
-      }
+      if (image) return {image, entry: {name:match.name, ...match.source, homepage:home.href, icon:href}};
     }
   };
 }
