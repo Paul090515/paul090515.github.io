@@ -9,6 +9,7 @@ on:
     paths:
       - '.github/workflows/shelf.yml'
       - '.github/*.mjs'
+      - '.github/verified-sites.json'
       - 'assets/catalog.mjs'
       - 'index.html'
 
@@ -30,7 +31,9 @@ jobs:
         with:
           ref: main
       - name: 检查收录规则
-        run: node --test .github/catalog.test.mjs
+        env:
+          CHECK_SITES: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[check-sites]') }}
+        run: node --test .github/*.test.mjs
       - name: 核实公开阅读页并更新目录
         env:
           GH_TOKEN: ${{ github.token }}
@@ -40,10 +43,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          if ! git diff --quiet -- index.html; then
+          if ! git diff --quiet -- index.html .github/verified-sites.json; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add -- index.html
+            git add -- index.html .github/verified-sites.json
             git commit -m "同步公开的 GitHub Pages 阅读项目"
             git push origin HEAD:main
           elif [ "$GITHUB_EVENT_NAME" = "push" ]; then

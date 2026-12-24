@@ -76,7 +76,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const path = new URL('../index.html', import.meta.url);
   const html = await readFile(path, 'utf8');
   const repos = await repositories(process.env.GH_TOKEN);
-  const next = await cacheOfficialIcons(await update(html, repos));
+  const sites = new URL('./verified-sites.json', import.meta.url);
+  const current = await readFile(sites, 'utf8');
+  const registry = JSON.parse(current);
+  if (!registry || typeof registry !== 'object' || Array.isArray(registry)) throw Error('Invalid verified site list');
+  const next = await cacheOfficialIcons(await update(html, repos), registry);
+  const saved = JSON.stringify(registry, null, 2) + '\n';
+  if (current !== saved) await writeFile(sites, saved);
   console.log('Public Pages projects:', repos.length, 'Listed:', [...next.matchAll(links)].length);
   if (next !== html) await writeFile(path, next);
 }

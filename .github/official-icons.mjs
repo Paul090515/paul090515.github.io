@@ -1,5 +1,5 @@
-// These are public icon endpoints from the vendors' own sites. Never construct
-// an outbound URL from book text, a repository description or an HTML link.
+// Keep the curated endpoints separate from automatically verified sites.
+import { discovery } from './site-discovery.mjs';
 import { embeddedIcon, brandPaths } from '../assets/catalog.mjs';
 
 // The fixed URLs include vendor CDNs linked from the official home pages.
@@ -39,11 +39,15 @@ const aliases = new Map([
 ]);
 
 // Only a complete product name in the main title can trigger a lookup.
-// Mixed titles, examples in subtitles and unknown products have no match.
-export function product(title) {
-  const key = title.normalize('NFKC').split(/[·｜|：:—]/, 1)[0].toLowerCase()
+// Mixed titles and examples in subtitles do not identify a single product.
+function bookKey(title) {
+  return title.normalize('NFKC').split(/[·｜|：:—]/, 1)[0].toLowerCase()
     .replace(/[\s_-]+/g, '').replace(/v?\d+(?:\.\d+)+$/, '')
-    .replace(/(?:入门|实用|用户|操作|使用|说明|指南|手册|教程|[白黑蓝绿橙黄红紫粉灰]皮书|whitepaper|handbook|guide)+$/, '');
+    .replace(/(?:入门|实用|用户|操作|使用|说明书?|指南|手册|教程|[白黑蓝绿橙黄红紫粉灰]皮书|whitepaper|handbook|guide)+$/, '');
+}
+
+export function product(title) {
+  const key = bookKey(title);
   const id = aliases.get(key) || key;
   return Object.hasOwn(sources, id) || Object.hasOwn(bundled, id) ? id : undefined;
 }
@@ -69,6 +73,12 @@ function format(bytes) {
   return 'x-icon';
 }
 
+export function encodeIcon(bytes, contentType) {
+  if (!bytes?.length || bytes.length > maxSize || !/^image\/(?:png|x-icon|vnd\.microsoft\.icon)$/i.test(contentType)) return;
+  const type = format(bytes);
+  if (type && (type === 'png') === (contentType.toLowerCase() === 'image/png')) return 'data:image/' + type + ';base64,' + bytes.toString('base64');
+}
+
 async function download(id) {
   if (Object.hasOwn(bundled, id)) return bundled[id];
   const res = await fetch(sources[id], options());
@@ -84,8 +94,7 @@ async function download(id) {
     if (total > maxSize) return;
     parts.push(chunk);
   }
-  const bytes = Buffer.concat(parts), type = format(bytes);
-  if (type) return 'data:image/' + type + ';base64,' + bytes.toString('base64');
+  return encodeIcon(Buffer.concat(parts), res.headers.get('content-type').split(';')[0]);
 }
 
 // A network error is not evidence that a book is missing its own icon.
@@ -103,7 +112,7 @@ async function missing(root, source) {
 
 // Store the validated bytes in the static shelf, not an external image URL.
 // A successful match is reused until the primary product changes.
-export async function cacheOfficialIcons(html) {
+export async function cacheOfficialIcons(html, registry, discover = discovery()) {
   const autoCards = /<a class="item" data-auto data-project="([\w.-]+)"[^>]*>[\s\S]*?<\/a>/g;
   const cards = [...html.matchAll(autoCards)];
   const cached = new Map(), replacements = new Map();
@@ -116,14 +125,26 @@ export async function cacheOfficialIcons(html) {
   for (const [card, name] of cards) {
     const source = card.match(/<img class="brand-icon optional-brand-icon" src="([^"]+)"/)?.[1];
     if (!source || /^\.+$/.test(name)) continue;
-    const id = product(card.match(/<h2>(.*?)<\/h2>/)?.[1] || '');
+    const title = card.match(/<h2>(.*?)<\/h2>/)?.[1] || '';
+    const fixed = product(title);
+    const key = bookKey(title);
+    const id = fixed || 'auto-' + Buffer.from(key).toString('hex');
     const clean = card.replace(attr, '');
     if (clean !== card) replacements.set(card, clean);
-    if (!id) continue;
+    if (!fixed && (!registry || !/^[\p{Script=Han}a-z0-9]{2,48}$/u.test(key))) continue;
+    const root = 'https://paul090515.github.io/' + name + '/';
     try {
-      if (!cached.has(id)) {
-        if (!(await missing('https://paul090515.github.io/' + name + '/', source))) continue;
-        cached.set(id, await download(id));
+      const registered = registry && Object.hasOwn(registry, key) ? registry[key] : undefined;
+      if (!cached.has(id) || (!fixed && (!registered || !card.includes('data-product="' + id + '"')))) {
+        if (!(await missing(root, source))) continue;
+        if (fixed) {
+          cached.set(id, await download(id));
+        } else {
+          const result = await discover(key, root, encodeIcon, registered);
+          if (!result) continue;
+          registry[key] = result.entry;
+          cached.set(id, result.image);
+        }
       }
       const image = cached.get(id);
       if (image) {
