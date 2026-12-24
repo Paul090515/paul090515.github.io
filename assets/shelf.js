@@ -6,7 +6,7 @@ const query = select('#query');
 const clear = select('#clear');
 const share = select('#share');
 const manual = select('#manual');
-const catalog = () => import('./catalog.mjs?v=6');
+const catalog = () => import('./catalog.mjs?v=7');
 const brandIconState = async event => {
   const image = event.target;
   if (!(image instanceof HTMLImageElement) || !image.matches('.optional-brand-icon')) return;
@@ -16,21 +16,20 @@ const brandIconState = async event => {
   if (!ready && image.complete && !image.naturalWidth) {
     const root = image.closest('[data-project]')?.href;
     const failed = image.src;
-    if (!root || failed.startsWith('data:')) return;
-    const paths = ['assets/brand.svg', 'assets/brand.png', 'assets/brand.webp'];
-    const next = paths.findIndex(path => failed === root + path) + 1;
-    if (paths[next]) {
-      image.src = root + paths[next];
-      return;
+    const fallback = image.dataset.official;
+    if (!root || (fallback && failed === new URL(fallback, location.href).href)) return;
+    let next;
+    if (!failed.startsWith('data:')) {
+      try {
+        const { embeddedIcon, brandPaths } = await catalog();
+        const index = brandPaths.findIndex(path => failed === root + path) + 1;
+        next = brandPaths[index] ? root + brandPaths[index] : await embeddedIcon(root);
+      } catch {
+        // The cached official icon also works if the reading page is offline.
+      }
     }
-    // Single-file readers may only contain a base64 favicon or cover logo.
-    try {
-      const { embeddedIcon } = await catalog();
-      const embedded = await embeddedIcon(root);
-      if (embedded && image.isConnected && image.src === failed) image.src = embedded;
-    } catch {
-      // Keep the built-in book drawing if the page or image is unavailable.
-    }
+    if (!image.isConnected || image.src !== failed) return;
+    if (next || image.dataset.official) image.src = next || image.dataset.official;
   }
 };
 document.addEventListener('load', brandIconState, true);
@@ -190,6 +189,17 @@ async function syncShelf() {
     const title = link.querySelector('.info h2');
     const description = link.querySelector('.info p');
     if (info.title && title.textContent !== info.title) {
+      // A renamed project may describe a different product. Wait for the
+      // scheduled job to confirm its new official icon before showing it.
+      const image = link.querySelector('[data-official]');
+      if (image && title.textContent.split(/[·｜|：:—]/, 1)[0] !== info.title.split(/[·｜|：:—]/, 1)[0]) {
+        if (image.src === new URL(image.dataset.official, location.href).href) {
+          image.classList.remove('is-ready');
+          image.src = image.dataset.requested;
+        }
+        delete image.dataset.official;
+        delete image.dataset.product;
+      }
       title.textContent = info.title;
       changed = true;
     }

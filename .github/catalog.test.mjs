@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { access, readFile } from 'node:fs/promises';
 import { embeddedIcon, repositories } from '../assets/catalog.mjs';
 import { update } from './sync.mjs';
+import { cacheOfficialIcons, product } from './official-icons.mjs';
 
 const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
 const original = html.replace(/<!-- auto:start -->[\s\S]*?<!-- auto:end -->/, '<!-- auto:start -->\n        <!-- auto:end -->');
@@ -351,4 +352,75 @@ test('An inline icon stays out of static markup and can be recovered separately 
   assert.equal(await embeddedIcon(url), data);
   assert.equal(await embeddedIcon('https://outside.example/one-file/'), undefined);
   assert.equal(calls, 2);
+});
+
+test('Only an unambiguous primary book title identifies an official source', () => {
+  for (const [title, id] of [
+    ['Muse 使用白皮书 1.0 · Mira 协作', 'muse'], ['Mira 使用白皮书 2.0', 'mira'],
+    ['千问办公绿皮书', 'qwenwork'], ['豆包工作 使用说明白皮书', 'doubaowork'],
+    ['Claude Code 使用说明橙皮书', 'claudecode'], ['Google Gemini 用户指南', 'gemini']
+  ]) assert.equal(product(title), id);
+  for (const name of ['MuseScore 白皮书', 'Mira 与 Muse', '新书 · 如何使用 Notion', 'constructor', '未知应用']) {
+    assert.equal(product(name), undefined);
+  }
+});
+
+test('The scheduled job obtains a missing icon once and retains a local copy without changing the book', async t => {
+  const png = await readFile(new URL('../assets/brands/qianwen-office-greenbook.png', import.meta.url));
+  let title = '千问办公绿皮书', local = false, remote = 0;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.headers?.Authorization, undefined);
+    assert.equal(options.redirect, 'error');
+    if (url.startsWith('https://paul090515.github.io/')) {
+      if (url.includes('?shelf=')) return page(title);
+      if (local && url.endsWith('/brand.png')) return new Response(png, {headers:{'content-type':'image/png'}});
+      return new Response('', {status:404});
+    }
+    assert.equal(new URL(url).hostname, 'img.alicdn.com');
+    remote++;
+    return new Response(png, {headers:{'content-type':'image/png'}});
+  });
+  const books = [repo('example-handbook', {id: 581})];
+  const base = await update(original, books);
+  local = true;
+  assert.equal(await cacheOfficialIcons(base), base);
+  assert.equal(remote, 0);
+  local = false;
+  const cached = await cacheOfficialIcons(base);
+  assert.match(find(cached, books[0].name), /data-product="qwenwork" data-official="data:image\/png;base64,/);
+  assert.doesNotMatch(cached, /img\.alicdn\.com/);
+  assert.equal(await cacheOfficialIcons(await update(cached, books)), cached);
+  assert.equal(remote, 1);
+  assert.deepEqual(numbersOf(base), numbersOf(cached));
+  title = '另外一款产品白皮书';
+  const renamed = await cacheOfficialIcons(await update(cached, books));
+  assert.doesNotMatch(find(renamed, books[0].name), /data-official|data-product=/);
+  assert.equal(remote, 1);
+});
+
+test('Embedded book art, HTML responses, oversized downloads and outages never create a wrong official icon', async t => {
+  let embedded = true, reply, calls = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.startsWith('https://paul090515.github.io/')) {
+      if (url.includes('?shelf=')) return withHead('Muse 使用白皮书',
+        embedded ? '<link rel="icon" href="data:image/png;base64,AAAA">' : '');
+      return new Response('missing', {status:404});
+    }
+    assert.equal(url,'https://muse.ai/favicon.ico');
+    calls++;
+    return reply();
+  });
+  const fixture = await update(original, [repo('new-muse-edition', {id: 593})]);
+  assert.equal(await cacheOfficialIcons(fixture),fixture);
+  assert.equal(calls,0);
+  embedded = false;
+  for (reply of [
+    () => new Response('blocked', {status:403}),
+    () => new Response('<html>login</html>', {headers:{'content-type':'image/png'}}),
+    () => new Response(new Uint8Array(262145), {headers:{'content-type':'image/x-icon'}}),
+    () => new Response('<svg></svg>', {headers:{'content-type':'image/svg+xml'}}),
+    () => { throw Error('network unavailable'); }
+  ]) assert.equal(await cacheOfficialIcons(fixture),fixture);
+  assert.equal(calls,5);
 });

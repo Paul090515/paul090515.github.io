@@ -1,6 +1,7 @@
 // The published site and the scheduled job use the same eligibility rules.
 const user = 'Paul090515';
 const host = 'paul090515.github.io';
+export const brandPaths = ['assets/brand.svg', 'assets/brand.png', 'assets/brand.webp'];
 const groups = {
   dev: ['编程开发', 'silver', /编程|代码|开发|终端|程序设计|软件工程|调试|仓库|命令行|\b(code|coding|developer|programming|debugging|cli|api|ide|codex|git|vscode)\b/i],
   office: ['办公协作', 'green', /办公|文档|表格|演示文稿|会议|协作|日程管理|团队管理|幻灯片|飞书|钉钉|企业微信|excel|office|ppt|workbuddy|\b(word|notion|slack|spreadsheet|slides|workspace|collaboration)\b/i],

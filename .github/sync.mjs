@@ -1,5 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { cacheOfficialIcons } from './official-icons.mjs';
 import { escape, repositories, syncProjects } from '../assets/catalog.mjs';
 
 const start = '        <!-- auto:start -->\n';
@@ -75,7 +76,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const path = new URL('../index.html', import.meta.url);
   const html = await readFile(path, 'utf8');
   const repos = await repositories(process.env.GH_TOKEN);
-  const next = await update(html, repos);
+  const next = await cacheOfficialIcons(await update(html, repos));
   console.log('Public Pages projects:', repos.length, 'Listed:', [...next.matchAll(links)].length);
   if (next !== html) await writeFile(path, next);
 }
