@@ -21,32 +21,37 @@ export async function readJSON(res, limit) {
   return JSON.parse(Buffer.concat(parts).toString('utf8'));
 }
 
-async function publicJSON(url, limit) {
-  const res = await fetch(url, {
+function publicRequest(url) {
+  return fetch(url, {
     credentials:'omit', redirect:'error', referrerPolicy:'no-referrer',
     headers:{'User-Agent':agent, Accept:'application/json'}, signal:AbortSignal.timeout(12000)
   });
-  return readJSON(res, limit);
 }
 
 export async function brandDirectory() {
-  const rows = await publicJSON(brands, 4 * 1024 * 1024);
+  const rows = await readJSON(await publicRequest(brands), 4 * 1024 * 1024);
   if (!Array.isArray(rows) || !rows.length) throw Error('Brand directory unavailable');
   return rows;
 }
 
 // Only the public service name and domain are used, never sign-in data.
 export async function websiteDirectory() {
-  const rows = await publicJSON('https://api.2fa.directory/v3/all.json', 3 * 1024 * 1024);
+  const rows = await readJSON(await publicRequest('https://api.2fa.directory/v3/all.json'), 3 * 1024 * 1024);
   if (!Array.isArray(rows) || !rows.length) throw Error('Website directory unavailable');
   return rows.map(([name, info]) => ({name, domain:info.domain}));
 }
 
-async function wikidata(params) {
+async function wikidata(params, retry = true) {
   const query = new URLSearchParams({format:'json', maxlag:'5', ...params});
-  const result = await publicJSON(api + '?' + query, 3 * 1024 * 1024);
+  const response = await publicRequest(api + '?' + query);
+  const result = await readJSON(response, 3 * 1024 * 1024);
   if (result.error) {
     const code = String(result.error.code || '').replace(/[^a-z0-9-]/gi, '').slice(0, 60);
+    const delay = Math.max(5, Number(response.headers.get('retry-after')));
+    if (retry && code === 'maxlag' && delay <= 15) {
+      await new Promise(resolve => setTimeout(resolve, delay * 1000));
+      return wikidata(params, false);
+    }
     throw Error('Wikidata unavailable ' + code);
   }
   return result;

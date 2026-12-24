@@ -136,10 +136,30 @@ test('Wikidata reads exact labels and current official statements only, without 
 
 test('query errors and incomplete results never become a vendor URL', async t => {
   let reply = {'search-continue':12,search:[{id:entity.id,label:entity.name}]};
-  t.mock.method(globalThis, 'fetch', async () => Response.json(reply));
+  let requests = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    requests++;
+    return Response.json(reply, {headers:{'Retry-After':'120'}});
+  });
   assert.deepEqual(await searchSites(entity.name), []);
   reply = {error:{code:'maxlag'}};
   await assert.rejects(searchSites(entity.name), /unavailable/);
+  assert.equal(requests, 2);
+});
+
+test('an unavailable search service is deferred for this sync without blocking other catalogs', async () => {
+  let calls = 0;
+  const find = discovery({
+    directoryReader:async () => [], bookSources:async () => [],
+    brandReader:async () => [row, {title:'First',source:'https://first.org/'}, {title:'Second',source:'https://second.org/'}],
+    websiteReader:async () => [{name:'OpenRouter',domain:'openrouter.ai'}],
+    entityReader:async () => { calls++; throw Error('maxlag'); },
+    read:async url => url.pathname === '/' ? {status:200,type:'text/html',bytes:page} : {status:200,type:'image/png',bytes}
+  });
+  await assert.rejects(find('first','',encode), /maxlag/);
+  assert.equal(await find('second','',encode), undefined);
+  assert.equal((await find(key,'',encode)).entry.twofa, 'openrouter.ai');
+  assert.equal(calls, 1);
 });
 
 test('only an identified page without an icon declaration can use the default favicon', async () => {

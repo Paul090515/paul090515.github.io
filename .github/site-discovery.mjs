@@ -182,9 +182,17 @@ export function discovery({
 } = {}) {
   let records, directories;
   const searches = new Map();
-  const search = query => {
+  let paused = false;
+  const search = async query => {
+    if (paused) return [];
     if (!searches.has(query)) searches.set(query, entityReader(query));
-    return searches.get(query);
+    try {
+      return await searches.get(query);
+    } catch (error) {
+      // Let the next scheduled sync retry. Other catalogs remain usable.
+      paused = true;
+      throw error;
+    }
   };
   return async (key, root, encode, registered) => {
     if (!/^[\p{Script=Han}a-z0-9]{2,48}$/u.test(key) || !/[\p{Script=Han}a-z]/u.test(key)) return;
