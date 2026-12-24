@@ -3,10 +3,10 @@
 import { lookup } from 'node:dns/promises';
 import { get } from 'node:https';
 import { BlockList, isIPv4 } from 'node:net';
+import { brandDirectory, keyOf, readJSON, searchSites } from './product-search.mjs';
 
 const directory = 'https://formulae.brew.sh/api/cask.json';
 const hostKey = url => url.hostname.replace(/^www\./, '');
-const keyOf = name => name.normalize('NFKC').toLowerCase().replace(/[\s_-]+/g, '');
 const ranges = new BlockList();
 for (const [address, bits] of [
   ['0.0.0.0',8], ['10.0.0.0',8], ['100.64.0.0',10], ['127.0.0.0',8],
@@ -56,21 +56,6 @@ async function request(url, limit) {
   return result;
 }
 
-async function readJSON(res, limit) {
-  if (!res.ok || !res.body || Number(res.headers.get('content-length')) > limit) {
-    await res.body?.cancel();
-    throw Error('JSON source unavailable or too large');
-  }
-  const parts = [];
-  let size = 0;
-  for await (const chunk of res.body) {
-    size += chunk.length;
-    if (size > limit) throw Error('JSON source too large');
-    parts.push(chunk);
-  }
-  return JSON.parse(Buffer.concat(parts).toString('utf8'));
-}
-
 async function catalog() {
   // One shared public catalog per sync, fetched only for an unknown product.
   const res = await fetch(directory, {
@@ -83,6 +68,8 @@ async function catalog() {
     .map(({name, token, homepage}) => ({name, token, homepage}));
 }
 
+// Only a genuinely absent product can start a second search. A conflicting
+// or invalid Homebrew entry must not be bypassed through another channel.
 function candidate(records, key) {
   let found;
   for (const row of records) {
@@ -90,9 +77,9 @@ function candidate(records, key) {
     const name = row.name.find(n => typeof n === 'string' && keyOf(n) === key);
     if (!name) continue;
     const home = site(row.homepage);
-    if (!home || home.search || typeof row.token !== 'string' || !/^[a-z0-9@.+-]+$/.test(row.token)) return;
+    if (!home || home.search || typeof row.token !== 'string' || !/^[a-z0-9@.+-]+$/.test(row.token)) return null;
     if (found && (hostKey(found.home) !== hostKey(home) ||
-        found.home.pathname.replace(/\/$/, '') !== home.pathname.replace(/\/$/, ''))) return;
+        found.home.pathname.replace(/\/$/, '') !== home.pathname.replace(/\/$/, ''))) return null;
     if (!found) found = {home, name, token: row.token, names: row.name};
   }
   return found;
@@ -120,11 +107,13 @@ function inspect(html, home, key) {
   const title = head.match(/<title\b[^>]*>([^<]{1,450})<\/title>/i)?.[1] || '';
   const labels = title.split(/\s+[-–—·]\s+|[|｜:：]/);
   const icons = [];
+  let declared = false;
   for (const [tag] of head.matchAll(/<(?:meta|link)\s[^>]{1,1500}>/gi)) {
     const a = Object.fromEntries([...tag.matchAll(/\s([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g)]
       .map(([, name, x, y, z]) => [name.toLowerCase(), (x ?? y ?? z).trim()]));
     if (/^(?:og:site_name|application-name)$/i.test(a.name || a.property) && a.content) labels.push(a.content);
     if (!/^<link/i.test(tag) || !/(?:^|\s)(icon|apple-touch-icon(?:-precomposed)?)(?:$|\s)/i.test(a.rel) || !a.href) continue;
+    declared = true;
     let icon;
     try { icon = site(new URL(a.href, home).href); } catch { continue; }
     if (icon?.origin !== home.origin || !/\.(?:ico|png)$/i.test(icon.pathname)) continue;
@@ -133,26 +122,72 @@ function inspect(html, home, key) {
     icons.push({icon, score: (/\.png$/i.test(icon.pathname) ? 1000 : 0) + Math.min(256, parseInt(a.sizes, 10) || 0)});
   }
   if (!labels.some(label => keyOf(label) === key)) return [];
+  if (!declared) return [new URL('/favicon.ico', home).href];
   return [...new Set(icons.sort((a,b) => b.score - a.score).map(i => i.icon.href))].slice(0, 3);
 }
 
-export function discovery({directoryReader = catalog, read = request, bookSources = references} = {}) {
-  let records;
+function wikiMatch(row, key) {
+  if (typeof row?.name !== 'string' || keyOf(row.name) !== key || !/^Q[1-9]\d*$/.test(row.id)) return;
+  const home = site(row.homepage);
+  if (!home || home.search) return;
+  return {name:row.name, names:[row.name], home, wikidata:row.id};
+}
+
+// Only Wikidata's official website field may supply the destination. A brand
+// source or a reference in the book can corroborate its host, never replace it.
+async function alternate(key, links, brands, entityReader) {
+  const rows = brands.filter(b => typeof b?.title === 'string' && keyOf(b.title) === key);
+  if (rows.length > 1) return;
+  const brand = rows[0];
+  const hosts = new Set(links);
+  for (const value of [brand?.source, brand?.guidelines]) {
+    const url = value && site(value);
+    if (url) hosts.add(hostKey(url));
+  }
+  if (hosts.size !== 1 || hosts.has('')) return;
+  const query = brand?.title || key;
+  if (!/^[\p{Script=Han}a-zA-Z0-9 _-]{2,64}$/u.test(query)) return;
+  let match;
+  for (const row of await entityReader(query)) {
+    const next = wikiMatch(row, key);
+    if (!next || !hosts.has(hostKey(next.home))) return;
+    if (match && (match.wikidata !== next.wikidata || match.home.href !== next.home.href)) return;
+    match = next;
+  }
+  return match;
+}
+
+export function discovery({
+  directoryReader = catalog, read = request, bookSources = references,
+  brandReader = brandDirectory, entityReader = searchSites
+} = {}) {
+  let records, brands;
+  const searches = new Map();
+  const search = query => {
+    if (!searches.has(query)) searches.set(query, entityReader(query));
+    return searches.get(query);
+  };
   return async (key, root, encode, registered) => {
     if (!/^[\p{Script=Han}a-z0-9]{2,48}$/u.test(key) || !/[\p{Script=Han}a-z]/u.test(key)) return;
-    // A matching second book can use the saved site even if the directory
-    // is unavailable. Recheck the origin, page identity and icon each time.
     let match;
     if (registered) {
-      match = candidate([{name:[registered.name], token:registered.cask, homepage:registered.homepage}], key);
+      match = registered.wikidata
+        ? wikiMatch({...registered, id:registered.wikidata}, key)
+        : candidate([{name:[registered.name], token:registered.cask, homepage:registered.homepage}], key);
+      if (!match) return;
     } else {
       records ??= directoryReader();
       match = candidate(await records, key);
+      if (match === null) return;
     }
-    if (!match) return;
+    const links = await bookSources(root);
+    if (!match) {
+      brands ??= brandReader();
+      match = await alternate(key, links, await brands, search);
+      if (!match) return;
+    }
     let {home} = match;
     const domain = hostKey(home);
-    const links = await bookSources(root);
     const ownDomain = match.names.some(n => typeof n === 'string' && keyOf(n) === keyOf(domain.split('.')[0]));
     if (links.length ? links.some(host => host !== domain) : !registered && !ownDomain) return;
     const limit = 192 * 1024;
@@ -169,7 +204,10 @@ export function discovery({directoryReader = catalog, read = request, bookSource
       const res = await read(new URL(href), 256 * 1024);
       if (res.status !== 200) continue;
       const image = encode(res.bytes, res.type);
-      if (image) return {image, entry: {name: match.name, cask: match.token, homepage: home.href, icon: href}};
+      if (image) {
+        const source = match.wikidata ? {wikidata:match.wikidata} : {cask:match.token};
+        return {image, entry: {name: match.name, ...source, homepage: home.href, icon: href}};
+      }
     }
   };
 }

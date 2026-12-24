@@ -9,6 +9,7 @@ const cask = (name, homepage, token = name.toLowerCase()) => ({name:[name], home
 const html = (title, icon='/icon.png') => Buffer.from(`<html><head><title>${title}</title><link rel="icon" href="${icon}"></head></html>`);
 const setup = (rows, opts={}) => discovery({
   directoryReader: async () => rows,
+  brandReader: async () => [],
   bookSources: async () => [],
   read: async url => url.pathname === '/' ? {status:200,type:'text/html',bytes:html('Obsidian - Notes')} : {status:200,type:'image/png',bytes:png},
   ...opts
@@ -142,16 +143,18 @@ test('only a verified image registers a new product, and a repeat sync reuses bo
 // Opt-in network test. No book is created and no result is written to the shelf.
 if (process.env.CHECK_SITES === 'true') test('live directory and vendor icons', {timeout:150000}, async () => {
   const find = discovery({bookSources:async () => []});
-  let checked = 0;
-  for (const key of ['obsidian', 'raycast', 'typora', 'zed']) {
+  let checked = 0, alternate = 0;
+  for (const key of ['obsidian', 'raycast', 'typora', 'zed', 'openrouter', 'excalidraw', 'kaggle', 'huggingface']) {
     try {
       const result = await find(key, '', encodeIcon);
       if (!result) continue;
-      console.log('Verified site', result.entry.name, result.entry.homepage, result.entry.icon);
+      console.log('Verified site', result.entry.name, result.entry.wikidata || result.entry.cask, result.entry.homepage, result.entry.icon);
+      if (result.entry.wikidata) alternate++;
       checked++;
     } catch (error) {
       console.warn('Site check unavailable', key, error.message);
     }
   }
-  assert.ok(checked > 0, 'No verified icons received');
+  assert.ok(checked > alternate, 'No Homebrew icons received');
+  assert.ok(alternate > 0, 'No independently confirmed Wikidata icons received');
 });
