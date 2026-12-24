@@ -2,10 +2,10 @@
 const user = 'Paul090515';
 const host = 'paul090515.github.io';
 const groups = {
-  dev: ['编程开发', 'silver', /编程|代码|开发|终端|程序设计|软件工程|\b(code|coding|developer|programming|cli|api|ide|codex)\b/i],
-  office: ['办公协作', 'green', /办公|文档|表格|演示文稿|会议|协作|excel|office|ppt|word|workbuddy/i],
-  talk: ['对话与研究', 'azure', /对话|搜索|研究|调研|问答|聊天|大模型|chat|research|gemini|deepseek|kimi/i],
-  tools: ['实用工具', 'mint', /工具|素材|插件|清理|桌面|快捷指令|utility|\btools?\b/i],
+  dev: ['编程开发', 'silver', /编程|代码|开发|终端|程序设计|软件工程|调试|仓库|命令行|\b(code|coding|developer|programming|debugging|cli|api|ide|codex|git|vscode)\b/i],
+  office: ['办公协作', 'green', /办公|文档|表格|演示文稿|会议|协作|日程管理|团队管理|幻灯片|飞书|钉钉|企业微信|excel|office|ppt|workbuddy|\b(word|notion|slack|spreadsheet|slides|workspace|collaboration)\b/i],
+  talk: ['对话与研究', 'azure', /对话|搜索|研究|调研|问答|聊天|大模型|推理|知识库|个人\s*(AI\s*)?助手|智能问答|chat|research|gemini|deepseek|kimi|perplexity|notebooklm|\b(llm|chatbot|search)\b/i],
+  tools: ['实用工具', 'mint', /工具|素材|插件|清理|桌面|快捷指令|剪辑|修图|绘图|录屏|utility|\btools?\b/i],
   other: ['其他', 'lavender']
 };
 
@@ -23,28 +23,54 @@ function bookColor(value) {
   return match && (match[2] || Object.keys(colors).find(key => colors[key][0] === match[1]));
 }
 
-function groupFor(repo, title, category) {
+// Use the book's subject before considering examples in the subtitle or description.
+const subjectOf = text => text.split(/[·｜|：:—]/, 1)[0].replaceAll('_', ' ');
+function groupFor(repo, page) {
   const topics = repo.topics || [];
   const keys = Object.keys(groups);
   const override = keys.find(key => topics.includes('shelf-' + key));
   if (override) return override;
-  if (Object.hasOwn(groups, category)) return category;
-  // A subtitle or an example in the introduction can mention a different product.
-  const subject = title.split(/[·｜|：:]/, 1)[0];
-  if (/桌面宠物|系统清理|安全清理|desktop-pet|system-cleanup/i.test(subject)) return 'tools';
-  if (/Orca|Antigravity|Claude[\s-]*Code/i.test(subject)) return 'dev';
-  if (/千问办公|WorkBuddy|豆包工作|doubao-work/i.test(subject)) return 'office';
-  if (/^Open\s*AI\s*白皮书|Grok|ChatGPT/i.test(subject)) return 'talk';
-  for (const text of [subject, title, repo.name, ...topics, repo.description || '']) {
+  if (Object.hasOwn(groups, page.category)) return page.category;
+  const subjects = [page.title, page.heading, repo.name].map(subjectOf);
+  for (const subject of subjects) {
+    if (/桌面宠物|系统清理|安全清理|desktop-pet|system-cleanup/i.test(subject)) return 'tools';
+    if (/\b(Orca|Mira|Antigravity|Cursor|Windsurf)\b|Claude[\s-]*Code|GitHub[\s-]*Copilot/i.test(subject)) return 'dev';
+    if (/千问办公|WorkBuddy|豆包工作|doubao-work/i.test(subject)) return 'office';
+    if (/^Open\s*AI\s*白皮书|\b(Muse|Grok|ChatGPT|Kimi|DeepSeek|Gemini)\b/i.test(subject)) return 'talk';
+    const direct = keys.find(key => groups[key][2]?.test(subject));
+    if (direct) return direct;
+  }
+  for (const text of [...topics, page.title, page.heading, repo.description, page.summary, page.intro]) {
+    if (!text) continue;
     const group = keys.find(key => groups[key][2]?.test(text));
     if (group) return group;
   }
   return 'other';
 }
 
+// Match a standard theme color to the shelf's existing cover palette.
+function themeColor(value = '') {
+  const css = value.trim().toLowerCase();
+  if (Object.hasOwn(colors, css)) return css;
+  if (!/^#(?:[a-f0-9]{3}|[a-f0-9]{6})$/.test(css)) return;
+  const hex = css.length === 4 ? css.slice(1).replace(/./g, '$&$&') : css.slice(1);
+  const [r, g, b] = hex.match(/../g).map(pair => parseInt(pair, 16));
+  const high = Math.max(r, g, b), low = Math.min(r, g, b), delta = high - low;
+  if (high < 48) return 'black';
+  if (low > 230) return 'white';
+  if (delta < 24) return 'gray';
+  const hue = ((high === r ? (g-b)/delta : high === g ? 2+(b-r)/delta : 4+(r-g)/delta) * 60 + 360) % 360;
+  if (hue < 15 || hue >= 348) return 'red';
+  if (hue < 43) return 'orange';
+  if (hue < 70) return 'yellow';
+  if (hue < 174) return 'green';
+  if (hue < 253) return 'blue';
+  return hue < 305 ? 'purple' : 'pink';
+}
+
 function presentation(repo, page, previous) {
   const title = page.title || repo.name;
-  const group = groupFor(repo, title, page.category);
+  const group = groupFor(repo, page);
   const [label, defaultColor] = groups[group];
   const terms = previous?.terms || label;
   const old = previous?.color;
@@ -52,7 +78,8 @@ function presentation(repo, page, previous) {
     ? (terms.replace(groups[previous.group][0], '').trim() + ' ' + label).trim() : terms;
   if (old === 'pet' || old === 'clean') return { group, color: old, terms: keywords };
   const colorKey = Object.hasOwn(colors, page.color) ? page.color :
-    bookColor(title) || bookColor(repo.name) || bookColor(repo.description || '');
+    bookColor(subjectOf(title)) || bookColor(page.heading) || bookColor(title) ||
+    bookColor(repo.name) || bookColor(repo.description || '') || bookColor(page.summary) || themeColor(page.theme);
   const color = colorKey ? (variants[old] === colorKey ? old : colors[colorKey][1]) : defaultColor;
   return {
     group, color, terms: keywords, icon: page.icon || 'assets/brand.svg', explicitIcon: !!page.icon
@@ -101,45 +128,85 @@ function decode(text) {
   });
 }
 
-async function pageInfo(url) {
-  // Keep partial responses out of the cache used for full-page navigation.
-  const res = await fetch(url + '?shelf=title', {
-    ...options(), cache: 'no-store', headers: { Range: 'bytes=0-16383' }
+async function preview(url, purpose, bytes) {
+  // Use a separate cache key for a range request, never for the full reading page.
+  const res = await fetch(url + '?shelf=' + purpose, {
+    ...options(), cache: 'no-store', headers: { Range: 'bytes=0-' + (bytes-1) }
   });
   if (![200, 206].includes(res.status) || !/^text\/html\b/i.test(res.headers.get('content-type') || '')
-      || /attachment/i.test(res.headers.get('content-disposition') || '')) return null;
-
-  // Only the head of the page is needed, even for a large single-file book.
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let html = '';
+      || /attachment/i.test(res.headers.get('content-disposition') || '') || !res.body) return '';
+  const reader = res.body.getReader(), decoder = new TextDecoder();
+  let html = '', left = bytes;
   try {
-    while (html.length < 16384 && !/<\/head>|<body\b/i.test(html)) {
+    while (left > 0) {
       const { value, done } = await reader.read();
       if (done) break;
-      html += decoder.decode(value, { stream: true });
+      html += decoder.decode(value.subarray(0, left), { stream: true });
+      left -= value.byteLength;
     }
   } finally {
     await reader.cancel();
   }
-  if (!html.trim()) return null;
+  return html.replace(/<!--[\s\S]*?(?:-->|$)|<(script|style|template|noscript)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, '');
+}
 
-  const head = html.slice(0, 16384).split(/<\/head>|<body\b/i, 1)[0]
-    .replace(/<!--[\s\S]*?(?:-->|$)|<(script|style)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, '');
-  const title = head.match(/<title\b[^>]*>([\s\S]*?)<\/title\s*>/i)?.[1] || '';
-  const metadata = new Map();
-  let favicon;
-  for (const [tag] of head.matchAll(/<(?:meta|link)\s[^>]{1,1024}>/gi)) {
-    const attrs = Object.fromEntries([...tag.matchAll(/\s([\w-]+)\s*=\s*(["'])(.*?)\2/g)]
-      .map(([, key, , value]) => [key.toLowerCase(), value.trim()]));
-    if (attrs.name) metadata.set(attrs.name.toLowerCase(), attrs.content);
-    if (attrs.rel?.toLowerCase() === 'icon') favicon = attrs.href;
+function attributes(tag) {
+  return Object.fromEntries([...tag.matchAll(/\s([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g)]
+    .map(([, key, a, b, c]) => [key.toLowerCase(), decode(a ?? b ?? c).trim()]));
+}
+
+// Never embed an arbitrary article image, a foreign URL or raw HTML in a book card.
+const logo = /(?:^|[\s_./-])(?:logo|brand|app-icon|favicon)(?:$|[\s_./-])|品牌图标|产品图标/i;
+function artwork(html) {
+  const covers = [], icons = [];
+  for (const [tag] of html.matchAll(/<(?:link|img)\s[^>]*>/gi)) {
+    const a = attributes(tag);
+    if (/^<link/i.test(tag)) {
+      if (/(?:^|\s)(?:icon|apple-touch-icon(?:-precomposed)?)(?:$|\s)/i.test(a.rel)) icons.push(a.href);
+    } else if (logo.test([a.class, a.id, a.alt].join(' ')) || logo.test(a.src?.split(/[?#]/)[0].split('/').pop())) {
+      covers.push(a.src);
+    }
   }
-  // Only use files under this project's own path. Never insert downloaded SVG markup.
-  const icon = [metadata.get('shelf-icon'), favicon].map(value => value?.replace(/^\.\//, ''))
-    .find(value => value && /^(?:[\w-]+\/)*[\w-][\w.-]*\.(?:svg|png|webp|jpe?g)$/i.test(value));
-  return { title: clean(decode(title)), category: metadata.get('shelf-category'),
-    color: metadata.get('shelf-color'), icon };
+  return [...covers, ...icons].filter(Boolean);
+}
+
+function projectIcon(value, root) {
+  if (!value || value.startsWith('data:')) return;
+  const path = value.split(/[?#]/, 1)[0];
+  const prefix = new URL(root).pathname;
+  const local = path.startsWith(root) ? path.slice(root.length) :
+    path.startsWith(prefix) ? path.slice(prefix.length) : path.replace(/^\.\//, '');
+  if (/^(?:[\w-]+\/)*[\w-][\w.-]*\.(?:svg|png|webp|jpe?g|ico|avif)$/i.test(local)) return local;
+}
+
+// Only a browser missing all normal logo files needs this larger prefix. Do not
+// serialize inline images in index.html, or put untrusted SVG markup in the DOM.
+export async function embeddedIcon(url) {
+  const root = 'https://' + host + '/';
+  if (!url.startsWith(root) || !/^(?!\.+\/)[\w.-]+\/$/.test(url.slice(root.length))) return;
+  const html = await preview(url, 'icon', 256 * 1024);
+  return artwork(html).find(src => /^data:image\/(?:svg\+xml|png|webp|jpeg|x-icon|avif);base64,[a-z0-9+/]+=*$/i.test(src));
+}
+
+async function pageInfo(url) {
+  const html = await preview(url, 'title', 16384);
+  if (!html.trim()) return null;
+  const head = html.split(/<\/head>|<body\b/i, 1)[0];
+  const metadata = new Map();
+  for (const [tag] of head.matchAll(/<meta\s[^>]{1,2048}>/gi)) {
+    const a = attributes(tag);
+    if (a.content) metadata.set((a.name || a.property || '').toLowerCase(), a.content);
+  }
+  const plain = text => clean(decode((text || '').replace(/<[^>]*>/g, '')));
+  const title = plain(head.match(/<title\b[^>]*>([\s\S]*?)<\/title\s*>/i)?.[1]) || clean(metadata.get('og:title') || '');
+  const heading = plain(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1\s*>/i)?.[1]);
+  const intro = plain(html.match(/<p\b[^>]*>([\s\S]{1,600}?)<\/p\s*>/i)?.[1]);
+  const summary = [metadata.get('description'), metadata.get('og:description'), metadata.get('keywords')].join(' ');
+  const share = metadata.get('og:image');
+  const icon = [metadata.get('shelf-icon'), ...artwork(html), logo.test(share) && share]
+    .map(value => projectIcon(value, url)).find(Boolean);
+  return { title: title || heading, heading, intro, summary, theme: metadata.get('theme-color'),
+    category: metadata.get('shelf-category'), color: metadata.get('shelf-color'), icon };
 }
 
 function card(repo, url, info) {

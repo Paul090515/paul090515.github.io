@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { access, readFile } from 'node:fs/promises';
-import { repositories } from '../assets/catalog.mjs';
+import { embeddedIcon, repositories } from '../assets/catalog.mjs';
 import { update } from './sync.mjs';
 
 const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
@@ -279,4 +279,76 @@ test('A restored title keeps its number and a local brand backup, including an e
   assert.equal(await update(restored, [orca]), restored);
   await assert.rejects(update(original.replace('"orca-blackbook":14', '"orca-blackbook":13'), []),
     /Invalid or duplicate shelf numbers/);
+});
+
+const reader = (title, head = '', body = '') => new Response(
+  '<html><head><title>' + title + '</title>' + head + '</head><body>' + body + '</body></html>',
+  {headers: {'content-type': 'text/html; charset=utf-8'}}
+);
+
+test('Recognizes new books and existing products without shelf settings', async t => {
+  const pages = {
+    'muse-whitepaper': ['Muse 使用白皮书 · 从第一条消息到一份可执行的活动计划',
+      '<link rel="icon" href="favicon.ico">', '<img class="product-brand-icon" src="./images/muse.png">'],
+    'mira-whitepaper': ['Mira 使用白皮书 1.0 · 从第一次提问到两位助手协作交稿'],
+    'aurora-guide': ['Project guide', '',
+      '<img src="unrelated-photo.jpg"><h1>Aurora <span>蓝皮书</span></h1>' +
+      '<p>办公文档协作</p><img class="cover-product-logo" src="./images/aurora-logo.png">'],
+    'unknown-product': ['Product notes', '<meta name="theme-color" content="#2563eb">' +
+      '<meta name="description" content="A task and research assistant">'],
+    'clover-book': ['Clover 办公绿皮书', '<link rel="shortcut icon" href="favicon.ico">'],
+    'orchid': ['Orchid 黑皮书', '<meta name="theme-color" content="#fff"><meta property="og:description" content="代码调试">' +
+      '<link rel="apple-touch-icon" href="/orchid/apple.png?v=1">'],
+    'cedar': ['', '<meta name="theme-color" content="#f80">', '<h1>松木录屏指南</h1>']
+  };
+  t.mock.method(globalThis, 'fetch', async url => reader(...pages[new URL(url).pathname.split('/')[1]]));
+  const books = Object.keys(pages).map((name, i) => repo(name, { id: 301 + i }));
+  const first = await update(original, books);
+  for (const [name, group, color, logo] of [
+    ['muse-whitepaper', 'talk', 'ivory', 'images/muse.png'],
+    ['mira-whitepaper', 'dev', 'ivory', 'assets/brand.svg'],
+    ['aurora-guide', 'office', 'azure', 'images/aurora-logo.png'],
+    ['unknown-product', 'talk', 'azure', 'assets/brand.svg'],
+    ['clover-book', 'office', 'green', 'favicon.ico'],
+    ['orchid', 'dev', 'black', 'apple.png'],
+    ['cedar', 'tools', 'orange', 'assets/brand.svg']
+  ]) {
+    const card = find(first, name);
+    assert.ok(card.includes('data-group="' + group + '"'), name);
+    assert.ok(card.includes('class="cover ' + color + '"'), name);
+    assert.ok(card.includes('src="https://paul090515.github.io/' + name + '/' + logo + '"'), name);
+  }
+  assert.doesNotMatch(first, /unrelated-photo.jpg/);
+  assert.equal(await update(first, books), first);
+});
+
+test('Ignore unrelated photos, markup inside scripts and links outside the book', async t => {
+  let path;
+  t.mock.method(globalThis, 'fetch', async () => reader('指南', '<meta property="og:image" content="photos/banner.png">',
+    '<!-- <img class="logo" src="wrong.svg"> --><script>"<img class=logo src=wrong.svg>"</script>' +
+    '<img src="example.jpg"><img class="product-brand-icon" src="' + path + '">'));
+  for (path of ['https://outside.example/logo.svg','../logo.svg','/another-book/logo.png','data:text/html;base64,AAAA']) {
+    const source = await update(original, [repo('demo')]);
+    assert.ok(find(source, 'demo').includes('/demo/assets/brand.svg'));
+    assert.doesNotMatch(source, /wrong\.svg|banner\.png|example\.jpg|outside\.example|another-book|data:text\/html/);
+  }
+});
+
+test('An inline icon stays out of static markup and can be recovered separately without credentials', async t => {
+  const url = 'https://paul090515.github.io/one-file/';
+  const data = 'data:image/png;base64,' + 'AAAA'.repeat(5000);
+  let calls = 0;
+  t.mock.method(globalThis, 'fetch', async (target, options) => {
+    calls++;
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.headers.Authorization, undefined);
+    assert.equal(options.redirect, 'error');
+    if (target.endsWith('shelf=icon')) assert.equal(options.headers.Range, 'bytes=0-262143');
+    return reader('单文件蓝皮书', '<link rel="icon" href="' + data + '">');
+  });
+  const source = await update(original, [repo('one-file')]);
+  assert.ok(!source.includes(data));
+  assert.equal(await embeddedIcon(url), data);
+  assert.equal(await embeddedIcon('https://outside.example/one-file/'), undefined);
+  assert.equal(calls, 2);
 });

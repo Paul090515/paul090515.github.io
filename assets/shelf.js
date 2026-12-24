@@ -6,17 +6,31 @@ const query = select('#query');
 const clear = select('#clear');
 const share = select('#share');
 const manual = select('#manual');
-const brandIconState = event => {
+const catalog = () => import('./catalog.mjs?v=6');
+const brandIconState = async event => {
   const image = event.target;
   if (!(image instanceof HTMLImageElement) || !image.matches('.optional-brand-icon')) return;
   image.dataset.requested ||= image.src;
   const ready = event.type === 'load' && image.naturalWidth > 0;
   image.classList.toggle('is-ready', ready);
   if (!ready && image.complete && !image.naturalWidth) {
-    const root = image.closest('[data-project]').href;
+    const root = image.closest('[data-project]')?.href;
+    const failed = image.src;
+    if (!root || failed.startsWith('data:')) return;
     const paths = ['assets/brand.svg', 'assets/brand.png', 'assets/brand.webp'];
-    const next = paths.findIndex(path => image.src === root + path) + 1;
-    if (paths[next]) image.src = root + paths[next];
+    const next = paths.findIndex(path => failed === root + path) + 1;
+    if (paths[next]) {
+      image.src = root + paths[next];
+      return;
+    }
+    // Single-file readers may only contain a base64 favicon or cover logo.
+    try {
+      const { embeddedIcon } = await catalog();
+      const embedded = await embeddedIcon(root);
+      if (embedded && image.isConnected && image.src === failed) image.src = embedded;
+    } catch {
+      // Keep the built-in book drawing if the page or image is unavailable.
+    }
   }
 };
 document.addEventListener('load', brandIconState, true);
@@ -154,7 +168,7 @@ window.addEventListener('pageshow', refresh);
 
 // Keep the static shelf usable even when the public API is offline or rate-limited.
 async function syncShelf() {
-  const { repositories, syncProjects } = await import('./catalog.mjs?v=5');
+  const { repositories, syncProjects } = await catalog();
   const repos = await repositories();
   const numbers = JSON.parse(select('#shelf-numbers').textContent);
   const current = new Map(entries.map(({ link }) => [link.dataset.project.toLowerCase(), {
